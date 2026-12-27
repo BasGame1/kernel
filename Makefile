@@ -337,7 +337,7 @@ $(GEN_LINKER): $(LINKER) $(CONFIG_H) | $(OUT)
 	    -e 's/SECTIONS[[:space:]]*=[[:space:]]*/SECTIONS/g' \
 	    -e 's/\(\.[a-zA-Z0-9_.]\+\)[[:space:]]*=[[:space:]]*{/\1 : {/g' \
 	    -e 's/"riscv"/"$(LD_ARCH)"/g' \
-	    -e 's/_start/$(LD_ENTRY)/g' \
+	    -e 's/\b_start\b/$(LD_ENTRY)/g' \
 	    -e 's/0x80000000/$(LD_BASE)/g' $< > $@
 
 neo_prebuild:
