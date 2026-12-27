@@ -26,21 +26,33 @@ static uintptr_t mem_end_bound = 0;
 static uint32_t alloc_bitmap[BITMAP_WORDS];
 
 static inline uint32_t page_to_index(uintptr_t addr) {
+   if (addr < START_MEMORY) {
+      return MAX_PAGES;
+   }// if
    return (uint32_t)((addr - START_MEMORY) / PAGE);
 }// page_to_index
 
 static inline bool bitmap_is_allocated(uintptr_t addr) {
    uint32_t idx = page_to_index(addr);
+   if (idx >= MAX_PAGES) {
+      return false;
+   }// if
    return (alloc_bitmap[idx / 32] & (1U << (idx % 32))) != 0;
 }// bitmap_is_allocated
 
 static inline void bitmap_mark_allocated(uintptr_t addr) {
    uint32_t idx = page_to_index(addr);
+   if (idx >= MAX_PAGES) {
+      return;
+   }// if
    alloc_bitmap[idx / 32] |= (1U << (idx % 32));
 }// bitmap_mark_allocated
 
 static inline void bitmap_mark_free(uintptr_t addr) {
    uint32_t idx = page_to_index(addr);
+   if (idx >= MAX_PAGES) {
+      return;
+   }// if
    alloc_bitmap[idx / 32] &= ~(1U << (idx % 32));
 }// bitmap_mark_free
 
@@ -72,12 +84,22 @@ uintptr_t get_end_of_memory() {
 
 void divide_memory(uintptr_t start, uintptr_t end) {
    infon("Dividing memory in pages");
+   if (start < START_MEMORY) {
+      start = START_MEMORY;
+   }// if
+   if (end > END_MEMORY) {
+      end = END_MEMORY;
+   }// if
    mem_start_bound = start;
    mem_end_bound = end;
    head = 0;
    for (uint32_t i = 0; i < BITMAP_WORDS; i++) {
       alloc_bitmap[i] = 0;
    }// for
+   if (end <= start) {
+      errorn("divide_memory: invalid memory range");
+      return;
+   }// if
 
    current_block = start;
    while (current_block + PAGE <= end) {
