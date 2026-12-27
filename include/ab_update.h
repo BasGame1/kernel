@@ -13,7 +13,7 @@ extern char get_active_slot(void);
 extern void flip_active_slot(void);
 extern bool get_slot_status(void);
 extern void init_slot_status(void);
-extern int apply_patch(uint8_t *base_buf, uint32_t base_size, const uint8_t *patch_buf, uint32_t patch_size);
+extern int apply_patch(uint8_t *base_buf, uint32_t base_size, uint32_t base_capacity, const uint8_t *patch_buf, uint32_t patch_size);
 
 struct patch_header {
    uint64_t magic;

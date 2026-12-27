@@ -40,9 +40,13 @@ uint32_t install_update(char active_slot, const char *update_file) {
       return 1;
    }// if
 
-   int new_sz = apply_patch(base_buf, (uint32_t)base_sz, patch_buf, (uint32_t)patch_sz);
+   int new_sz = apply_patch(base_buf, (uint32_t)base_sz, (uint32_t)sizeof(base_buf), patch_buf, (uint32_t)patch_sz);
    if (new_sz > 0) {
-      write("/boot/kernel", base_buf, (uint32_t)new_sz, 0);
+      if (write("/boot/kernel", base_buf, (uint32_t)new_sz, 0) != new_sz) {
+         errorn("Failed to write patched kernel, reverting");
+         revert_changes();
+         return 2;
+      }// if
       memcpy((void *)KERNEL_LIVE_HANDOFF_ADDR, base_buf, (uint32_t)new_sz);
       successn("Kernel patched, handing off CPU");
 #if defined(__RISCV__) || defined(__riscv)

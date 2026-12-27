@@ -9,7 +9,7 @@
 extern void make_security_copy(void);
 extern uint32_t revert_changes(void);
 extern uint32_t install_update(char active_slot, const char *update_file);
-extern int apply_patch(uint8_t *base_buf, uint32_t base_size, const uint8_t *patch_buf, uint32_t patch_size);
+extern int apply_patch(uint8_t *base_buf, uint32_t base_size, uint32_t base_capacity, const uint8_t *patch_buf, uint32_t patch_size);
 
 struct patch_header {
    uint64_t magic;

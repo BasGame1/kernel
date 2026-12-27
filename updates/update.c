@@ -17,9 +17,9 @@
    #endif
 #endif
 
-int apply_patch(uint8_t *base_buf, uint32_t base_size, const uint8_t *patch_buf, uint32_t patch_size) {
-   if (patch_size < sizeof(struct patch_header)) {
-      errorn("Patch file too small");
+int apply_patch(uint8_t *base_buf, uint32_t base_size, uint32_t base_capacity, const uint8_t *patch_buf, uint32_t patch_size) {
+   if (!base_buf || !patch_buf || patch_size < sizeof(struct patch_header)) {
+      errorn("Patch file too small or NULL buffer");
       return -1;
    }// if
    const struct patch_header *hdr = (const struct patch_header *)patch_buf;
@@ -31,20 +31,24 @@ int apply_patch(uint8_t *base_buf, uint32_t base_size, const uint8_t *patch_buf,
       errorn("Patch base size mismatch");
       return -1;
    }// if
+   if (hdr->new_size == 0 || hdr->new_size > base_capacity || hdr->new_size > 0x7FFFFFFFU) {
+      errorn("Patch destination size exceeds buffer capacity");
+      return -1;
+   }// if
    const uint8_t *ptr = patch_buf + sizeof(struct patch_header);
    const uint8_t *patch_end = patch_buf + patch_size;
    for (uint32_t i = 0; i < hdr->chunk_count; i++) {
-      if (ptr + 8 > patch_end) {
+      if ((size_t)(patch_end - ptr) < 8) {
          errorn("Patch chunk header out of bounds");
          return -1;
       }// if
       uint32_t offset = *(const uint32_t *)ptr; ptr += 4;
       uint32_t len = *(const uint32_t *)ptr; ptr += 4;
-      if (ptr + len > patch_end || ptr + len < ptr) {
+      if (len > (size_t)(patch_end - ptr)) {
          errorn("Patch chunk data out of bounds");
          return -1;
       }// if
-      if (offset + len > hdr->new_size || offset + len < offset) {
+      if (offset > hdr->new_size || len > hdr->new_size - offset) {
          errorn("Patch chunk writes beyond destination bounds");
          return -1;
       }// if
@@ -122,16 +126,30 @@ bool start_update(const char *update_file) {
 void update_process(void) {
    while (1) {
       struct updates_ipc_req req;
+      memset(&req, 0, sizeof(req));
       uint32_t sender = user_ipc_recv(0, &req);
       if (sender != (uint32_t)-1) {
+         req.path[sizeof(req.path) - 1] = '\0';
+         bool has_traversal = false;
+         for (size_t i = 0; req.path[i] != '\0'; i++) {
+            if (req.path[i] == '.' && req.path[i + 1] == '.') {
+               has_traversal = true;
+               break;
+            }// if
+         }// for
          int status = -1;
-         if (req.start == 1) {
+         if (has_traversal) {
+            errorn("Update path rejected: traversal detected");
+         } else if (req.start == 1) {
             status = start_update(req.path);
          } else if (req.start == 0) {
             infon("Updates process called with start=0, waiting");
             status = 1;
          }// if
-         user_ipc_send(sender, (void *)(intptr_t)status);
+         uint8_t reply[64];
+         memset(reply, 0, sizeof(reply));
+         memcpy(reply, &status, sizeof(status));
+         user_ipc_send(sender, reply);
       }// if
    }// while
 }// update_process

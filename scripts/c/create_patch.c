@@ -28,11 +28,11 @@ static uint8_t *read_file(const char *path, uint32_t *out_size) {
    fseek(f, 0, SEEK_END);
    long sz = ftell(f);
    fseek(f, 0, SEEK_SET);
-   if (sz < 0) {
+   if (sz < 0 || (uint64_t)sz > 0x7FFFFFFEU) {
       fclose(f);
       return NULL;
    }// if
-   uint8_t *buf = (uint8_t *)malloc(sz + 1);
+   uint8_t *buf = (uint8_t *)malloc((size_t)sz + 1);
    if (!buf) {
       fclose(f);
       return NULL;
@@ -128,9 +128,19 @@ int main(int argc, char **argv) {
       signing_key = load_key();
    }// if
 
+   uint64_t sig_state = 14695981039346656037ULL ^ signing_key;
+   sig_state = (sig_state ^ old_size) * 1099511628211ULL;
+   sig_state = (sig_state ^ new_size) * 1099511628211ULL;
+   sig_state = (sig_state ^ chunk_count) * 1099511628211ULL;
+   for (uint32_t c = 0; c < chunk_count; c++) {
+      for (uint32_t j = 0; j < chunks[c].len; j++) {
+         sig_state = (sig_state ^ chunks[c].data[j]) * 1099511628211ULL;
+      }// for
+   }// for
+
    struct patch_header hdr;
    hdr.magic = PATCH_MAGIC;
-   hdr.signature = signing_key ^ PATCH_MAGIC;
+   hdr.signature = sig_state;
    hdr.old_size = old_size;
    hdr.new_size = new_size;
    hdr.chunk_count = chunk_count;
