@@ -2,6 +2,7 @@
 #define __MEMORY_H
 
 #include <stdint.h>
+#include <stdbool.h>
 
 #define PAGE 4096
 #if defined(__X86__) || defined(__i386__) || defined(__x86_64__)
@@ -25,6 +26,6 @@
 #define PTE_U 0x10
 
 extern uintptr_t *root_directory;
-void map_virtual_memory(uintptr_t *root_directory, uintptr_t virtual_address, uintptr_t physical_address, uint32_t flags);
+bool map_virtual_memory(uintptr_t *root_directory, uintptr_t virtual_address, uintptr_t physical_address, uint32_t flags);
 
 #endif

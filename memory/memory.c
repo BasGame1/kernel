@@ -133,8 +133,19 @@ uintptr_t allocate_memory() {
    return free_page;
 }// allocate_memory
 
+static inline uintptr_t align_up_page(uintptr_t addr, uintptr_t page) {
+   if (page == 0) {
+      return addr;
+   }// if
+   return ((addr + page - 1) & ~(page - 1));
+}// align_up_page
+
+uintptr_t get_detected_end_of_memory(void) {
+   return mem_end_bound;
+}// get_detected_end_of_memory
+
 void init_memory() {
-   uintptr_t start_memory_rounded = round_page((uint32_t)start_memory, PAGE);
+   uintptr_t start_memory_rounded = align_up_page(start_memory, PAGE);
    uintptr_t end_memory = get_end_of_memory();
 #if defined(__x86_64__)
    if (multiboot_magic == 0x2BADB002 && multiboot_info_ptr) {
@@ -142,7 +153,7 @@ void init_memory() {
       if ((mbi->flags & (1 << 3)) && mbi->mods_count > 0 && mbi->mods_addr) {
          struct multiboot_module *mod = (struct multiboot_module *)(uintptr_t)mbi->mods_addr;
          for (uint32_t m = 0; m < mbi->mods_count; m++) {
-            uintptr_t mod_end_rounded = round_page(mod[m].mod_end, PAGE);
+            uintptr_t mod_end_rounded = align_up_page((uintptr_t)mod[m].mod_end, PAGE);
             if (mod_end_rounded > start_memory_rounded && mod_end_rounded < end_memory) {
                start_memory_rounded = mod_end_rounded;
             }// if
