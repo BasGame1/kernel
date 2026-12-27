@@ -8,6 +8,14 @@ name = "neo"
 path = "src/neo.rs"
 crate-type = ["staticlib"]
 
+[features]
+default = []
+efuses = []
+rpmb = []
+hw_fingerprint = []
+secure_comms = []
+patrol = []
+
 [profile.dev]
 panic = "abort"
 

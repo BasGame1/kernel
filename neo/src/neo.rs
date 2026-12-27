@@ -24,7 +24,25 @@ pub const STATUS_ERR_SIG_MISMATCH: u32 = 4;
 pub const STATUS_MALWARE_DETECTED: u32 = 5;
 pub const STATUS_ERR_AUTH_FAILED: u32 = 6;
 pub const STATUS_ERR_INVALID_CMD: u32 = 7;
+pub const STATUS_ERR_REPLAY: u32 = 8;
+pub const STATUS_ERR_FUSE_LOCKED: u32 = 9;
+pub const STATUS_ERR_PATROL_FULL: u32 = 10;
 pub const STATUS_PANIC: u32 = 0xDEAD_DEAD;
+
+pub const CMD_GET_HW_FINGERPRINT: u32 = 8;
+pub const CMD_SECURE_MSG: u32 = 9;
+pub const CMD_FUSE_BURN: u32 = 10;
+pub const CMD_FUSE_READ: u32 = 11;
+pub const CMD_SEAL_DATA: u32 = 12;
+pub const CMD_UNSEAL_DATA: u32 = 13;
+pub const CMD_REGISTER_PATROL: u32 = 14;
+
+const FUSE_LOCK_BIT: u64 = 1u64 << 63;
+const MAX_PATROL_REGIONS: usize = 4;
+const SEAL_DOMAIN: &[u8] = b"LYNCEX-SEAL-V1";
+
+const HWFP_DOMAIN: &[u8] = b"LYNCEX-HWFP-V1";
+const DEVKEY_DOMAIN: &[u8] = b"LYNCEX-DEVKEY-V1";
 
 #[repr(C, align(64))]
 pub struct Mail {
@@ -51,7 +69,7 @@ impl<T> SyncCell<T> {
 }
 
 const MAX_AUTH_FAILURES: usize = 5;
-static AUTH_FAILURES: AtomicUsize = AtomicUsize::new(0);
+static AUTH_FAILURES: SyncCell<usize> = SyncCell::new(0);
 static IS_AUTHENTICATED: AtomicBool = AtomicBool::new(false);
 static ACTIVE_SSH_KEY_LEN: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE_SSH_KEY: SyncCell<[u8; SSH_KEY_LEN]> = SyncCell::new([0u8; SSH_KEY_LEN]);
@@ -62,6 +80,159 @@ static MALWARE_COUNT: AtomicUsize = AtomicUsize::new(0);
 static DRBG_STATE: SyncCell<[u8; HASH_LEN]> = SyncCell::new([0u8; HASH_LEN]);
 static DRBG_COUNTER: SyncCell<u64> = SyncCell::new(0);
 static DRBG_SEEDED: AtomicBool = AtomicBool::new(false);
+static MAIL_SEQ: SyncCell<u64> = SyncCell::new(0);
+static FUSE_BITS: SyncCell<u64> = SyncCell::new(0);
+static FUSE_LOCKED: AtomicBool = AtomicBool::new(false);
+static ROLLBACK_COUNTER: SyncCell<u64> = SyncCell::new(0);
+
+#[derive(Copy, Clone)]
+struct PatrolRegion {
+    base: usize,
+    len: usize,
+    expected_hash: [u8; HASH_LEN],
+    active: bool,
+}
+
+static PATROL_REGIONS: SyncCell<[PatrolRegion; MAX_PATROL_REGIONS]> = SyncCell::new([
+    PatrolRegion { base: 0, len: 0, expected_hash: [0u8; HASH_LEN], active: false };
+    MAX_PATROL_REGIONS
+]);
+
+fn stream_xor_sha256(key: &[u8], nonce: &[u8], data: &mut [u8]) {
+    let mut counter = 0u64;
+    let mut offset = 0usize;
+    while offset < data.len() {
+        let mut h = Sha256::new();
+        h.update(SEAL_DOMAIN);
+        h.update(key);
+        h.update(nonce);
+        h.update(&counter.to_le_bytes());
+        let mut ks = h.finalize();
+        let take = core::cmp::min(HASH_LEN, data.len() - offset);
+        for i in 0..take {
+            data[offset + i] ^= ks[i];
+        }
+        zeroize(&mut ks);
+        offset += take;
+        counter = counter.wrapping_add(1);
+    }
+}// stream_xor_sha256
+
+#[inline(never)]
+fn zeroize(buf: &mut [u8]) {
+    for b in buf.iter_mut() {
+        unsafe {
+            core::ptr::write_volatile(b, 0);
+        }
+    }
+    compiler_fence(Ordering::SeqCst);
+}// zeroize
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[inline(always)]
+fn cpuid_leaf(leaf: u32) -> (u32, u32, u32, u32) {
+    let eax: u32;
+    let ebx: u32;
+    let ecx: u32;
+    let edx: u32;
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        asm!(
+            "push rbx",
+            "cpuid",
+            "mov {ebx_out:e}, ebx",
+            "pop rbx",
+            inout("eax") leaf => eax,
+            ebx_out = out(reg) ebx,
+            out("ecx") ecx,
+            out("edx") edx,
+            options(nomem, preserves_flags)
+        );
+    }
+    #[cfg(target_arch = "x86")]
+    unsafe {
+        asm!(
+            "push ebx",
+            "cpuid",
+            "mov {ebx_out}, ebx",
+            "pop ebx",
+            inout("eax") leaf => eax,
+            ebx_out = out(reg) ebx,
+            out("ecx") ecx,
+            out("edx") edx,
+            options(nomem, preserves_flags)
+        );
+    }
+    (eax, ebx, ecx, edx)
+}// cpuid_leaf
+
+fn compute_hardware_fingerprint() -> [u8; HASH_LEN] {
+    let mut h = Sha256::new();
+    h.update(HWFP_DOMAIN);
+    h.update(SEED);
+
+    #[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
+    unsafe {
+        let mvendorid: usize;
+        let marchid: usize;
+        let mimpid: usize;
+        let mhartid: usize;
+        asm!("csrr {0}, mvendorid", out(reg) mvendorid, options(nomem, nostack));
+        asm!("csrr {0}, marchid", out(reg) marchid, options(nomem, nostack));
+        asm!("csrr {0}, mimpid", out(reg) mimpid, options(nomem, nostack));
+        asm!("csrr {0}, mhartid", out(reg) mhartid, options(nomem, nostack));
+        h.update(&(mvendorid as u64).to_le_bytes());
+        h.update(&(marchid as u64).to_le_bytes());
+        h.update(&(mimpid as u64).to_le_bytes());
+        h.update(&(mhartid as u64).to_le_bytes());
+    }
+
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        let (l0a, l0b, l0c, l0d) = cpuid_leaf(0);
+        h.update(&l0a.to_le_bytes());
+        h.update(&l0b.to_le_bytes());
+        h.update(&l0c.to_le_bytes());
+        h.update(&l0d.to_le_bytes());
+        if l0a >= 1 {
+            let (l1a, l1b, l1c, l1d) = cpuid_leaf(1);
+            h.update(&l1a.to_le_bytes());
+            h.update(&l1b.to_le_bytes());
+            h.update(&l1c.to_le_bytes());
+            h.update(&l1d.to_le_bytes());
+        }
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        let midr: u64;
+        let mpidr: u64;
+        asm!("mrs {0}, midr_el1", out(reg) midr, options(nomem, nostack));
+        asm!("mrs {0}, mpidr_el1", out(reg) mpidr, options(nomem, nostack));
+        h.update(&midr.to_le_bytes());
+        h.update(&mpidr.to_le_bytes());
+    }
+
+    #[cfg(target_arch = "arm")]
+    unsafe {
+        let midr: u32;
+        asm!("mrc p15, 0, {0}, c0, c0, 0", out(reg) midr, options(nomem, nostack));
+        h.update(&midr.to_le_bytes());
+    }
+
+    h.finalize()
+}// compute_hardware_fingerprint
+
+fn derive_device_key() -> [u8; HASH_LEN] {
+    let mut fp = compute_hardware_fingerprint();
+    let mut msg = [0u8; 16 + HASH_LEN];
+    msg[..DEVKEY_DOMAIN.len()].copy_from_slice(DEVKEY_DOMAIN);
+    msg[DEVKEY_DOMAIN.len()..].copy_from_slice(&fp);
+    let key = hmac_sha256(KERNEL_UPDATE_KEY, &msg);
+    zeroize(&mut fp);
+    zeroize(&mut msg);
+    key
+}// derive_device_key
 
 #[inline(always)]
 fn get_cpu_timer_cycles() -> u64 {
@@ -426,16 +597,29 @@ fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
     let mut inner = Sha256::new();
     inner.update(&ipad);
     inner.update(msg);
-    let inner_hash = inner.finalize();
+    let mut inner_hash = inner.finalize();
     let mut outer = Sha256::new();
     outer.update(&opad);
     outer.update(&inner_hash);
-    outer.finalize()
+    let out = outer.finalize();
+    zeroize(&mut k_block);
+    zeroize(&mut ipad);
+    zeroize(&mut opad);
+    zeroize(&mut inner_hash);
+    out
 }// hmac_sha256
 
 static PRIVATE_BUFFER: SyncCell<[u8; MAX_PAYLOAD_SIZE]> = SyncCell::new([0u8; MAX_PAYLOAD_SIZE]);
 
 fn security_panic(mail_ptr: *mut Mail) -> ! {
+    unsafe {
+        zeroize(&mut *PRIVATE_BUFFER.get());
+        zeroize(&mut *ACTIVE_SSH_KEY.get());
+        zeroize(&mut *DRBG_STATE.get());
+    }
+    ACTIVE_SSH_KEY_LEN.store(0, Ordering::Release);
+    SSH_KEY_ACTIVE.store(false, Ordering::Release);
+    IS_AUTHENTICATED.store(false, Ordering::Release);
     if !mail_ptr.is_null() {
         unsafe {
             core::ptr::write_volatile(core::ptr::addr_of_mut!((*mail_ptr).status), STATUS_PANIC);
@@ -499,18 +683,23 @@ pub fn trap_handler(mail_ptr: *mut Mail) {
             if KERNEL_UPDATE_KEY.is_empty() {
                 status = STATUS_ERR_SIG_MISMATCH;
             } else {
-                let digest = hmac_sha256(KERNEL_UPDATE_KEY, safe_slice);
+                let mut digest = hmac_sha256(KERNEL_UPDATE_KEY, safe_slice);
                 let sig_len = unsafe { core::ptr::read_volatile(core::ptr::addr_of!((*mail_ptr).signature_len)) } as usize;
-                let eff_sig_len = core::cmp::min(sig_len, 64);
-                let mut given_sig = [0u8; 64];
-                unsafe {
-                    core::ptr::copy_nonoverlapping(core::ptr::addr_of!((*mail_ptr).signature) as *const u8, given_sig.as_mut_ptr(), eff_sig_len);
-                }
-                if eff_sig_len >= 32 && constant_time_eq(&digest, &given_sig[..32]) {
-                    status = STATUS_SUCCESS;
-                } else {
+                if sig_len < HASH_LEN || sig_len > 64 {
                     status = STATUS_ERR_SIG_MISMATCH;
+                } else {
+                    let mut given_sig = [0u8; 64];
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(core::ptr::addr_of!((*mail_ptr).signature) as *const u8, given_sig.as_mut_ptr(), sig_len);
+                    }
+                    if constant_time_eq(&digest, &given_sig[..HASH_LEN]) {
+                        status = STATUS_SUCCESS;
+                    } else {
+                        status = STATUS_ERR_SIG_MISMATCH;
+                    }
+                    zeroize(&mut given_sig);
                 }
+                zeroize(&mut digest);
             }
         }// check signature
         4 => {
@@ -533,7 +722,8 @@ pub fn trap_handler(mail_ptr: *mut Mail) {
             }
         }// is malware
         5 => {
-            if AUTH_FAILURES.load(Ordering::Acquire) >= MAX_AUTH_FAILURES {
+            let failures = unsafe { &mut *AUTH_FAILURES.get() };
+            if *failures >= MAX_AUTH_FAILURES {
                 IS_AUTHENTICATED.store(false, Ordering::Release);
                 status = STATUS_ERR_AUTH_FAILED;
             } else {
@@ -549,12 +739,17 @@ pub fn trap_handler(mail_ptr: *mut Mail) {
                     diff == 0
                 };
                 if matched {
-                    AUTH_FAILURES.store(0, Ordering::Release);
+                    *failures = 0;
                     IS_AUTHENTICATED.store(true, Ordering::Release);
                     status = STATUS_SUCCESS;
                 } else {
-                    AUTH_FAILURES.fetch_add(1, Ordering::AcqRel);
+                    *failures = failures.saturating_add(1);
                     IS_AUTHENTICATED.store(false, Ordering::Release);
+                    unsafe {
+                        zeroize(&mut *ACTIVE_SSH_KEY.get());
+                    }
+                    ACTIVE_SSH_KEY_LEN.store(0, Ordering::Release);
+                    SSH_KEY_ACTIVE.store(false, Ordering::Release);
                     status = STATUS_ERR_AUTH_FAILED;
                 }
             }
@@ -580,19 +775,217 @@ pub fn trap_handler(mail_ptr: *mut Mail) {
                 status = STATUS_ERR_AUTH_FAILED;
             } else if SSH_KEY_ACTIVE.load(Ordering::Acquire) {
                 let key_len = ACTIVE_SSH_KEY_LEN.load(Ordering::Acquire);
-                unsafe {
-                    let dest_ptr = core::ptr::addr_of_mut!((*mail_ptr).payload) as *mut u8;
-                    let src_ptr = (*ACTIVE_SSH_KEY.get()).as_ptr();
-                    core::ptr::copy_nonoverlapping(src_ptr, dest_ptr, key_len);
-                    core::ptr::write_volatile(core::ptr::addr_of_mut!((*mail_ptr).payload_len), key_len as u32);
+                if key_len == 0 || key_len > SSH_KEY_LEN {
+                    status = STATUS_ERR_AUTH_FAILED;
+                } else {
+                    unsafe {
+                        let dest_ptr = core::ptr::addr_of_mut!((*mail_ptr).payload) as *mut u8;
+                        let src_ptr = (*ACTIVE_SSH_KEY.get()).as_ptr();
+                        core::ptr::copy_nonoverlapping(src_ptr, dest_ptr, key_len);
+                        core::ptr::write_volatile(core::ptr::addr_of_mut!((*mail_ptr).payload_len), key_len as u32);
+                    }
+                    status = STATUS_SUCCESS;
                 }
-                status = STATUS_SUCCESS;
             } else {
                 status = STATUS_ERR_AUTH_FAILED;
             }
         }// 7
+        CMD_GET_HW_FINGERPRINT => {
+            let fp = compute_hardware_fingerprint();
+            unsafe {
+                core::ptr::copy_nonoverlapping(fp.as_ptr(), core::ptr::addr_of_mut!((*mail_ptr).hash) as *mut u8, HASH_LEN);
+            }
+            status = STATUS_SUCCESS;
+        }// get hardware fingerprint
+        CMD_SECURE_MSG => {
+            if KERNEL_UPDATE_KEY.is_empty() {
+                status = STATUS_ERR_AUTH_FAILED;
+            } else if safe_slice.len() < 8 {
+                status = STATUS_ERR_INVALID_CMD;
+            } else {
+                let sig_len = unsafe { core::ptr::read_volatile(core::ptr::addr_of!((*mail_ptr).signature_len)) } as usize;
+                if sig_len < HASH_LEN || sig_len > 64 {
+                    status = STATUS_ERR_SIG_MISMATCH;
+                } else {
+                    let seq = u64::from_le_bytes([
+                        safe_slice[0], safe_slice[1], safe_slice[2], safe_slice[3],
+                        safe_slice[4], safe_slice[5], safe_slice[6], safe_slice[7],
+                    ]);
+                    let mut device_key = derive_device_key();
+                    let mut expected_tag = hmac_sha256(&device_key, safe_slice);
+                    let mut given_sig = [0u8; 64];
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(
+                            core::ptr::addr_of!((*mail_ptr).signature) as *const u8,
+                            given_sig.as_mut_ptr(),
+                            sig_len,
+                        );
+                    }
+                    if !constant_time_eq(&expected_tag, &given_sig[..HASH_LEN]) {
+                        status = STATUS_ERR_SIG_MISMATCH;
+                    } else {
+                        let last_seq = unsafe { &mut *MAIL_SEQ.get() };
+                        if seq <= *last_seq {
+                            status = STATUS_ERR_REPLAY;
+                        } else {
+                            *last_seq = seq;
+                            unsafe {
+                                core::ptr::copy_nonoverlapping(
+                                    expected_tag.as_ptr(),
+                                    core::ptr::addr_of_mut!((*mail_ptr).hash) as *mut u8,
+                                    HASH_LEN,
+                                );
+                            }
+                            status = STATUS_SUCCESS;
+                        }
+                    }
+                    zeroize(&mut given_sig);
+                    zeroize(&mut expected_tag);
+                    zeroize(&mut device_key);
+                }
+            }
+        }// device-bound authenticated anti-replay message
+        CMD_FUSE_BURN => {
+            if FUSE_LOCKED.load(Ordering::Acquire) {
+                status = STATUS_ERR_FUSE_LOCKED;
+            } else if safe_slice.len() != 8 {
+                status = STATUS_ERR_INVALID_CMD;
+            } else {
+                let burn_mask = u64::from_le_bytes([
+                    safe_slice[0], safe_slice[1], safe_slice[2], safe_slice[3],
+                    safe_slice[4], safe_slice[5], safe_slice[6], safe_slice[7],
+                ]);
+                let fuses = unsafe { &mut *FUSE_BITS.get() };
+                *fuses |= burn_mask;
+                if (*fuses & FUSE_LOCK_BIT) != 0 {
+                    FUSE_LOCKED.store(true, Ordering::Release);
+                }
+                let out_bytes = fuses.to_le_bytes();
+                unsafe {
+                    core::ptr::copy_nonoverlapping(out_bytes.as_ptr(), core::ptr::addr_of_mut!((*mail_ptr).hash) as *mut u8, 8);
+                }
+                status = STATUS_SUCCESS;
+            }
+        }// software OTP fuse burn (0 -> 1 only)
+        CMD_FUSE_READ => {
+            let fuses = unsafe { *FUSE_BITS.get() };
+            let out_bytes = fuses.to_le_bytes();
+            #[allow(unused_mut)]
+            let mut hw_caps = 0u8;
+            #[cfg(feature = "efuses")]
+            { hw_caps |= 0x01; }
+            #[cfg(feature = "rpmb")]
+            { hw_caps |= 0x02; }
+            unsafe {
+                let mut tmp = [0u8; HASH_LEN];
+                tmp[..8].copy_from_slice(&out_bytes);
+                let rb = (*ROLLBACK_COUNTER.get()).to_le_bytes();
+                tmp[8..16].copy_from_slice(&rb);
+                tmp[16] = hw_caps;
+                core::ptr::copy_nonoverlapping(tmp.as_ptr(), core::ptr::addr_of_mut!((*mail_ptr).hash) as *mut u8, HASH_LEN);
+            }
+            status = STATUS_SUCCESS;
+        }// read software OTP fuses + rollback counter
+        CMD_SEAL_DATA => {
+            if KERNEL_UPDATE_KEY.is_empty() || payload_len == 0 || payload_len > MAX_PAYLOAD_SIZE - 8 {
+                status = STATUS_ERR_PAYLOAD_OVERSIZED;
+            } else {
+                let nonce_val = get_random_number();
+                if nonce_val == 0 {
+                    status = STATUS_ERR_RANDOM_FAILED;
+                } else {
+                    let nonce = nonce_val.to_le_bytes();
+                    let mut device_key = derive_device_key();
+                    let mut out_buf = [0u8; MAX_PAYLOAD_SIZE];
+                    out_buf[..8].copy_from_slice(&nonce);
+                    out_buf[8..8 + payload_len].copy_from_slice(safe_slice);
+                    stream_xor_sha256(&device_key, &nonce, &mut out_buf[8..8 + payload_len]);
+                    let total_len = 8 + payload_len;
+                    let mut tag = hmac_sha256(&device_key, &out_buf[..total_len]);
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(out_buf.as_ptr(), core::ptr::addr_of_mut!((*mail_ptr).payload) as *mut u8, total_len);
+                        core::ptr::write_volatile(core::ptr::addr_of_mut!((*mail_ptr).payload_len), total_len as u32);
+                        core::ptr::copy_nonoverlapping(tag.as_ptr(), core::ptr::addr_of_mut!((*mail_ptr).hash) as *mut u8, HASH_LEN);
+                    }
+                    zeroize(&mut out_buf[..total_len]);
+                    zeroize(&mut tag);
+                    zeroize(&mut device_key);
+                    status = STATUS_SUCCESS;
+                }
+            }
+        }// Encrypt-then-MAC for encrypted data partition
+        CMD_UNSEAL_DATA => {
+            if KERNEL_UPDATE_KEY.is_empty() || safe_slice.len() < 9 {
+                status = STATUS_ERR_INVALID_CMD;
+            } else {
+                let mut device_key = derive_device_key();
+                let mut expected_tag = hmac_sha256(&device_key, safe_slice);
+                let mut given_tag = [0u8; HASH_LEN];
+                unsafe {
+                    core::ptr::copy_nonoverlapping(core::ptr::addr_of!((*mail_ptr).hash) as *const u8, given_tag.as_mut_ptr(), HASH_LEN);
+                }
+                if !constant_time_eq(&expected_tag, &given_tag) {
+                    status = STATUS_ERR_SIG_MISMATCH;
+                } else {
+                    let pt_len = safe_slice.len() - 8;
+                    let mut pt_buf = [0u8; MAX_PAYLOAD_SIZE];
+                    pt_buf[..pt_len].copy_from_slice(&safe_slice[8..]);
+                    stream_xor_sha256(&device_key, &safe_slice[..8], &mut pt_buf[..pt_len]);
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(pt_buf.as_ptr(), core::ptr::addr_of_mut!((*mail_ptr).payload) as *mut u8, pt_len);
+                        core::ptr::write_volatile(core::ptr::addr_of_mut!((*mail_ptr).payload_len), pt_len as u32);
+                    }
+                    zeroize(&mut pt_buf[..pt_len]);
+                    status = STATUS_SUCCESS;
+                }
+                zeroize(&mut given_tag);
+                zeroize(&mut expected_tag);
+                zeroize(&mut device_key);
+            }
+        }// verify HMAC then decrypt data partition block
+        CMD_REGISTER_PATROL => {
+            if safe_slice.len() != 16 {
+                status = STATUS_ERR_INVALID_CMD;
+            } else {
+                let base = u64::from_le_bytes([
+                    safe_slice[0], safe_slice[1], safe_slice[2], safe_slice[3],
+                    safe_slice[4], safe_slice[5], safe_slice[6], safe_slice[7],
+                ]) as usize;
+                let len = u64::from_le_bytes([
+                    safe_slice[8], safe_slice[9], safe_slice[10], safe_slice[11],
+                    safe_slice[12], safe_slice[13], safe_slice[14], safe_slice[15],
+                ]) as usize;
+                if base == 0 || len == 0 || base.checked_add(len).is_none() {
+                    status = STATUS_ERR_INVALID_CMD;
+                } else {
+                    let regions = unsafe { &mut *PATROL_REGIONS.get() };
+                    let mut placed = false;
+                    for r in regions.iter_mut() {
+                        if !r.active {
+                            let slice = unsafe { core::slice::from_raw_parts(base as *const u8, len) };
+                            let mut h = Sha256::new();
+                            h.update(slice);
+                            r.base = base;
+                            r.len = len;
+                            r.expected_hash = h.finalize();
+                            r.active = true;
+                            placed = true;
+                            break;
+                        }
+                    }
+                    status = if placed { STATUS_SUCCESS } else { STATUS_ERR_PATROL_FULL };
+                }
+            }
+        }// register userspace or partition region for continuous integrity patrol
         _ => {
             status = STATUS_ERR_INVALID_CMD;
+        }
+    }
+
+    if payload_len > 0 {
+        unsafe {
+            let buf_ptr = (*PRIVATE_BUFFER.get()).as_mut_ptr();
+            zeroize(core::slice::from_raw_parts_mut(buf_ptr, payload_len));
         }
     }
 
@@ -606,7 +999,9 @@ pub fn trap_handler(mail_ptr: *mut Mail) {
 #[no_mangle]
 pub extern "C" fn boot_neo(mailbox_addr: usize, kernel_base: usize, kernel_len: usize, expected_kernel_hash: *const u8) -> ! {
     let mail_ptr = mailbox_addr as *mut Mail;
-    if mail_ptr.is_null() || kernel_base == 0 || kernel_len == 0 || expected_kernel_hash.is_null() {
+    if mail_ptr.is_null() || kernel_base == 0 || kernel_len == 0 || expected_kernel_hash.is_null()
+        || kernel_base.checked_add(kernel_len).is_none()
+    {
         security_panic(mail_ptr);
     }
     let exp_hash = unsafe { core::slice::from_raw_parts(expected_kernel_hash, HASH_LEN) };
@@ -619,7 +1014,7 @@ pub extern "C" fn boot_neo(mailbox_addr: usize, kernel_base: usize, kernel_len: 
     }
     parse_malware_list();
     let mut patrol_counter = 0u32;
-    const PATROL_LIMIT: u32 = 100_000;
+    const PATROL_LIMIT: u32 = 25_000;
     loop {
         compiler_fence(Ordering::SeqCst);
         let req = unsafe { core::ptr::read_volatile(core::ptr::addr_of!((*mail_ptr).request)) };
@@ -634,6 +1029,17 @@ pub extern "C" fn boot_neo(mailbox_addr: usize, kernel_base: usize, kernel_len: 
             patrol_hasher.update(ro_slice);
             if !constant_time_eq(&patrol_hasher.finalize(), exp_hash) {
                 security_panic(mail_ptr);
+            }
+            let regions = unsafe { &*PATROL_REGIONS.get() };
+            for r in regions.iter() {
+                if r.active {
+                    let mut rh = Sha256::new();
+                    let r_slice = unsafe { core::slice::from_raw_parts(r.base as *const u8, r.len) };
+                    rh.update(r_slice);
+                    if !constant_time_eq(&rh.finalize(), &r.expected_hash) {
+                        security_panic(mail_ptr);
+                    }
+                }
             }
         }
         core::hint::spin_loop();
