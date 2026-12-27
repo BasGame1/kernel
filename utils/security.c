@@ -7,7 +7,7 @@
 
 extern int strcmp(const char *s1, const char *s2);
 
-#if defined(__USE_KASLR__) || defined(__USE_FUNC_HASH__)
+#if defined(__USE_KASLR__) || defined(__USE_FUNC_HASH__) || defined(__USE_SSP__) || defined(__USE_AUDIT__)
 static uint64_t sec_entropy_u64(void) {
    uint64_t v = 0;
 #if defined(__RISCV__) || defined(__riscv)
@@ -254,3 +254,106 @@ size_t func_hash_get_hashes(uint32_t caller_gid, struct func_hash_token *out, si
    return 0;
 #endif
 }// func_hash_get_hashes
+
+/* --- Stack Smashing Protector (SSP / canary) --- */
+
+#ifdef __USE_SSP__
+extern void fataln(char *reason);
+uintptr_t __stack_chk_guard = 0x000AFF0D;
+
+void stack_canary_init(void) {
+   uint64_t seed = sec_entropy_u64() ^ 0xD1B54A32D192ED03ULL;
+   uint64_t val = sec_splitmix64(&seed);
+   /* Keep lowest byte zero to block string-based leaks */
+   val &= ~0xFFULL;
+   if (val == 0) {
+      val = 0x595E9FBD94FDA500ULL;
+   }// if
+   __stack_chk_guard = (uintptr_t)val;
+}// stack_canary_init
+
+void __stack_chk_fail(void) {
+   sec_audit_record(AUDIT_CANARY_FAIL, 0, 0);
+   fataln("stack smashing detected");
+   __builtin_unreachable();
+}// __stack_chk_fail
+#else
+void stack_canary_init(void) {
+}// stack_canary_init
+#endif
+
+/* --- FreeBSD-style monotonic securelevel --- */
+
+static int kernel_securelevel = 0;
+
+int securelevel_get(void) {
+   return kernel_securelevel;
+}// securelevel_get
+
+bool securelevel_raise(int new_level) {
+   if (new_level < kernel_securelevel || new_level > 3) {
+      return false;
+   }// if
+   kernel_securelevel = new_level;
+   sec_audit_record(AUDIT_SECURELEVEL, 0, (uint64_t)new_level);
+   return true;
+}// securelevel_raise
+
+/* --- OpenBSD pledge / Linux seccomp monotonic privilege drop --- */
+
+bool pledge_restrict(uint32_t *current_mask, uint32_t new_mask) {
+   if (!current_mask) {
+      return false;
+   }// if
+   /* Strictly monotonic: may only clear bits, never add new rights */
+   *current_mask &= (new_mask & PLEDGE_ALL);
+   return true;
+}// pledge_restrict
+
+bool pledge_allows(uint32_t current_mask, uint32_t required) {
+   return (current_mask & required) == required;
+}// pledge_allows
+
+/* --- Kernel security audit ring buffer --- */
+
+#ifdef __USE_AUDIT__
+static struct sec_audit_entry audit_ring[AUDIT_RING_SIZE];
+static size_t audit_head = 0;
+static size_t audit_count = 0;
+#endif
+
+void sec_audit_record(uint32_t event, uint32_t gid, uint64_t arg) {
+#ifdef __USE_AUDIT__
+   struct sec_audit_entry *e = &audit_ring[audit_head];
+   e->event = event;
+   e->gid = gid;
+   e->arg = arg;
+   e->timestamp = sec_entropy_u64();
+   audit_head = (audit_head + 1) % AUDIT_RING_SIZE;
+   if (audit_count < AUDIT_RING_SIZE) {
+      audit_count++;
+   }// if
+#else
+   (void)event;
+   (void)gid;
+   (void)arg;
+#endif
+}// sec_audit_record
+
+size_t sec_audit_read(struct sec_audit_entry *out, size_t max_out) {
+#ifdef __USE_AUDIT__
+   if (!out || max_out == 0 || audit_count == 0) {
+      return 0;
+   }// if
+   size_t to_copy = (audit_count < max_out) ? audit_count : max_out;
+   size_t start = (audit_head + AUDIT_RING_SIZE - audit_count) % AUDIT_RING_SIZE;
+   for (size_t i = 0; i < to_copy; i++) {
+      out[i] = audit_ring[(start + i) % AUDIT_RING_SIZE];
+   }// for
+   return to_copy;
+#else
+   (void)out;
+   (void)max_out;
+   return 0;
+#endif
+}// sec_audit_read
