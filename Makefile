@@ -179,6 +179,42 @@ endif
 CONFIG_H = $(CURDIR)/include/gen/config.h
 CFLAGS ?= $(DEF_CFLAGS)
 CFLAGS += -I$(CURDIR)/include -include $(CONFIG_H)
+
+# Security feature flags (all toggleable at compile time)
+USE_EFUSES ?= 0
+USE_RPMB ?= 0
+USE_KASLR ?= 1
+USE_FUNC_HASH ?= 1
+USE_STRICT_IPC ?= 1
+USE_BOOT_PROTECT ?= 1
+
+NEO_FEATURES :=
+ifeq ($(USE_EFUSES),1)
+  CFLAGS += -D__HAS_EFUSES__
+  NEO_FEATURES += efuses
+endif
+ifeq ($(USE_RPMB),1)
+  CFLAGS += -D__HAS_RPMB__
+  NEO_FEATURES += rpmb
+endif
+ifeq ($(USE_KASLR),1)
+  CFLAGS += -D__USE_KASLR__
+endif
+ifeq ($(USE_FUNC_HASH),1)
+  CFLAGS += -D__USE_FUNC_HASH__
+endif
+ifeq ($(USE_STRICT_IPC),0)
+  CFLAGS += -D__NO_STRICT_IPC__
+endif
+ifeq ($(USE_BOOT_PROTECT),0)
+  CFLAGS += -D__NO_BOOT_PROTECT__
+endif
+ifneq ($(strip $(NEO_FEATURES)),)
+  NEO_CARGO_FEATURES = --features "$(strip $(NEO_FEATURES))"
+else
+  NEO_CARGO_FEATURES =
+endif
+
 RUST_TARGET ?= $(DEF_RUST_TARGET)
 
 OUT = $(CURDIR)/out
@@ -312,7 +348,7 @@ neo_prebuild:
 	@if [ ! -f "$(NEO_SRC)/malware-list" ]; then touch "$(NEO_SRC)/malware-list"; fi
 
 $(LIBNEO): neo_prebuild
-	cargo build --manifest-path $(NEO_DIR)/Cargo.toml --release --target $(RUST_TARGET)
+	cargo build --manifest-path $(NEO_DIR)/Cargo.toml --release --target $(RUST_TARGET) $(NEO_CARGO_FEATURES)
 
 $(TARGET) $(DEBUG_TARGET) $(NOSHELL_TARGET): $(ALL_OBJECTS) $(GEN_LINKER)
 	$(CC) $(CFLAGS) -nostdlib -T $(GEN_LINKER) -o $@ $(ALL_OBJECTS)
