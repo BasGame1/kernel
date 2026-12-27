@@ -21,6 +21,10 @@ static int split_command(char *line, char **argv, int max_args) {
       while (*line && *line != ' ' && *line != '\t' && *line != '\n' && *line != '\r') {
          line++;
       }// while
+      if (*line) {
+         *line = '\0';
+         line++;
+      }// if
    }// while
    return argc;
 }// split_command
