@@ -72,7 +72,6 @@ trap_vector_64:
 
    ld x1, 0(sp)
    csrw mepc, x1
-   ld x1, 8(sp)
    ld x3, 24(sp)
    ld x4, 32(sp)
    ld x5, 40(sp)
@@ -103,9 +102,16 @@ trap_vector_64:
    ld x30, 240(sp)
    ld x31, 248(sp)
 
+   ld x1, 16(sp)
+   beqz x1, 3f
+   addi x1, sp, 256
+   csrw mscratch, x1
+   ld x1, 8(sp)
+   ld sp, 16(sp)
+   mret
+3:
+   ld x1, 8(sp)
    addi sp, sp, 256
-   csrw mscratch, sp
-   ld sp, -240(sp)
    mret
 
 .section .bss
