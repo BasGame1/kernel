@@ -795,23 +795,29 @@ static int apply_relocations_64(
       }// if
 
       size_t patch_size = 4;
+      size_t required_align = 4;
 #if defined(CONFIG_ARCH_RISCV)
-      if (machine == EM_RISCV && (rel_type == R_RISCV_64 || rel_type == R_RISCV_CALL)) {
+      if (machine == EM_RISCV && rel_type == R_RISCV_64) {
+         patch_size = 8;
+         required_align = 8;
+      } else if (machine == EM_RISCV && rel_type == R_RISCV_CALL) {
          patch_size = 8;
       }// if
 #endif
 #if defined(CONFIG_ARCH_ARM)
       if (machine == EM_AARCH64 && rel_type == R_AARCH64_ABS64) {
          patch_size = 8;
+         required_align = 8;
       }// if
 #endif
 #if defined(CONFIG_ARCH_X86)
       if (machine == EM_X86_64 && rel_type == R_X86_64_64) {
          patch_size = 8;
+         required_align = 8;
       }// if
 #endif
 
-      if ((r_offset & 3U) != 0 || (patch_size == 8 && (r_offset & 7U) != 0)) {
+      if ((r_offset & (required_align - 1U)) != 0) {
          errorn("elf: unaligned 64-bit relocation target offset");
          return -1;
       }// if
@@ -822,8 +828,8 @@ static int apply_relocations_64(
          return -1;
       }// if
 
-      volatile uint32_t *patch_loc32 = (volatile uint32_t *)(target_base + r_offset);
-      volatile uint64_t *patch_loc64 = (volatile uint64_t *)(target_base + r_offset);
+      volatile uint32_t *patch_loc32 = (volatile uint32_t *)(target_base + (uintptr_t)r_offset);
+      volatile uint64_t *patch_loc64 = (volatile uint64_t *)(target_base + (uintptr_t)r_offset);
 
       if (rel_sh->sh_type == SHT_REL) {
          if (patch_size == 8) {

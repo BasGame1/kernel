@@ -110,9 +110,9 @@ static void linux_kfree(const void *ptr) {
    }// if
 
    uintptr_t addr = (uintptr_t)ptr;
-   uintptr_t min_heap_addr = ((uintptr_t)&_end + 4095U) & ~0xFFFU;
+   uintptr_t min_heap_addr = ((uintptr_t)&_end + 4095U) & ~(uintptr_t)0xFFFU;
 
-   if ((addr & 0xFFFU) != 0 || addr < min_heap_addr || addr >= END_MEMORY) {
+   if ((addr & 0xFFFU) != 0 || addr < min_heap_addr || END_MEMORY < 4096U || addr > END_MEMORY - 4096U) {
       errorn("kmi: kfree invalid non-page or out-of-range heap pointer");
       return;
    }// if
@@ -247,15 +247,19 @@ static int linux_printk(const char *fmt, ...) {
 }// linux_printk
 
 static void *linux_ioremap(uintptr_t phys_addr, size_t size) {
-   if (phys_addr == 0 || size == 0 || phys_addr + size < phys_addr) {
+   if (phys_addr == 0 || size == 0 || phys_addr + size < phys_addr || phys_addr + size > UINTPTR_MAX - 4095U) {
       errorn("kmi: invalid or overflowing MMIO physical address range");
       return NULL;
    }// if
 
-   uintptr_t page_start = phys_addr & ~0xFFFU;
-   uintptr_t page_end = (phys_addr + size + 4095U) & ~0xFFFU;
-   for (uintptr_t p = page_start; p < page_end; p += 4096) {
+   uintptr_t page_start = phys_addr & ~(uintptr_t)0xFFFU;
+   uintptr_t page_end = (phys_addr + size + 4095U) & ~(uintptr_t)0xFFFU;
+   for (uintptr_t p = page_start; p < page_end; ) {
       pkcall_map_device(p, p);
+      if (p > UINTPTR_MAX - 4096U) {
+         break;
+      }// if
+      p += 4096U;
    }// for
 
    return (void *)phys_addr;
