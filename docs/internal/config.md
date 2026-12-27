@@ -26,6 +26,16 @@ Default is riscv32, but for compiling other arch use the config
 
 ---
 
+### Security Build Flags
+All security subsystems can be enabled or disabled at build time via `make` variables (see [security](../security/security.md#compile-time-security-flags)):
+
+```bash
+make riscv USE_EFUSES=1 USE_RPMB=1 USE_SSP=1
+make riscv USE_KASLR=0 USE_FUNC_HASH=0 USE_STRICT_IPC=0 USE_BOOT_PROTECT=0 USE_AUDIT=0
+```
+
+---
+
 ## Configuration Profiles
 There are default profiles for every arch on `config/`:
 - `config/qemu-riscv`: Default RISC-V 32-bit QEMU virt profile.

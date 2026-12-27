@@ -187,6 +187,8 @@ USE_KASLR ?= 1
 USE_FUNC_HASH ?= 1
 USE_STRICT_IPC ?= 1
 USE_BOOT_PROTECT ?= 1
+USE_SSP ?= 0
+USE_AUDIT ?= 1
 
 NEO_FEATURES :=
 ifeq ($(USE_EFUSES),1)
@@ -202,6 +204,12 @@ ifeq ($(USE_KASLR),1)
 endif
 ifeq ($(USE_FUNC_HASH),1)
   CFLAGS += -D__USE_FUNC_HASH__
+endif
+ifeq ($(USE_SSP),1)
+  CFLAGS := $(filter-out -fno-stack-protector,$(CFLAGS)) -fstack-protector-strong -D__USE_SSP__
+endif
+ifeq ($(USE_AUDIT),1)
+  CFLAGS += -D__USE_AUDIT__
 endif
 ifeq ($(USE_STRICT_IPC),0)
   CFLAGS += -D__NO_STRICT_IPC__
@@ -278,6 +286,15 @@ debug: CFLAGS += -D__DEBUG__
 debug: $(OUT) dirs $(KERNEL_OBJECT) $(LIBNEO) $(DEBUG_TARGET)
 
 tests: $(OUT) $(OUT_TESTS) dirs_with_tests $(TARGET_TESTS)
+
+security-check:
+	./scripts/security_scan.sh
+	gcc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer \
+		-D__USE_KASLR__ -D__USE_FUNC_HASH__ -D__USE_AUDIT__ \
+		-Iinclude tests/security_test.c utils/security.c \
+		-o /tmp/security_test
+	/tmp/security_test
+	rm -f /tmp/security_test
 
 $(PATCH_GEN): scripts/c/create_patch.c | $(OUT)
 	gcc -O2 $< -o $@
