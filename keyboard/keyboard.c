@@ -79,10 +79,10 @@ bool test_keyboard() {
 }// test_keyboard
 
 void keyboard_driver_process(void) {
-   static char reply[2] = {0, 0};
+   static char reply[64] = {0};
    while (1) {
-      char req = 0;
-      uint32_t sender = user_ipc_recv(0, &req);
+      char req_buf[64] = {0};
+      uint32_t sender = user_ipc_recv(0, req_buf);
       if (sender != (uint32_t)-1) {
          char c = get_char();
          reply[0] = c;
