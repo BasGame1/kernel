@@ -303,7 +303,10 @@ neo_prebuild:
 	else \
 		head -c 32 /dev/urandom > "$(NEO_SRC)/creator.key"; \
 	fi
-	@head -c 32 /dev/urandom > "$(NEO_SRC)/update.key"
+	@if [ ! -f "$(NEO_SRC)/update.key" ]; then \
+		head -c 32 /dev/urandom > "$(NEO_SRC)/update.key"; \
+		echo "WARNING: generated ephemeral dev update.key (not for production)"; \
+	fi
 	@if [ ! -f "$(NEO_SRC)/build.sig" ]; then head -c 32 /dev/zero > "$(NEO_SRC)/build.sig"; fi
 	@if [ ! -f "$(NEO_SRC)/kernel.sig" ]; then head -c 32 /dev/zero > "$(NEO_SRC)/kernel.sig"; fi
 	@if [ ! -f "$(NEO_SRC)/malware-list" ]; then touch "$(NEO_SRC)/malware-list"; fi
@@ -329,7 +332,7 @@ $(TARGET) $(DEBUG_TARGET) $(NOSHELL_TARGET): $(ALL_OBJECTS) $(GEN_LINKER)
 	@if [ -f disk.img ]; then cat disk.img >> $(BUNDLE_IMG); fi
 	@sha256sum $(BUNDLE_IMG) | awk '{print $$1}' | xxd -r -p > $(NEO_SRC)/build.sig
 	@cp $(NEO_SRC)/build.sig $(OUT)/build.sig
-	@echo "Signatures computed:"
+	@echo "WARNING: kernel.sig/build.sig are unauthenticated SHA-256 hashes (not signed)"
 	@echo "  Kernel SHA-256: $$(sha256sum $@.bin | awk '{print $$1}')"
 	@echo "  Build  SHA-256: $$(sha256sum $(BUNDLE_IMG) | awk '{print $$1}')"
 
