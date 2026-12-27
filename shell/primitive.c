@@ -6,6 +6,7 @@
 #include "../include/keyboard.h"
 #include "../include/shell.h"
 #include "../include/memory.h"
+#include "../include/security.h"
 
 static int split_command(char *line, char **argv, int max_args) {
    int argc = 0;
@@ -128,6 +129,10 @@ void call_ls(int argc, char **argv) {
 }// call_ls
 
 void call_memcpy(int argc, char **argv) {
+   if (securelevel_get() > 0) {
+      errorn("memcpy disabled at securelevel > 0");
+      return;
+   }// if
    if (argc == 4) {
       extern int _end;
       uintptr_t dest = (uintptr_t)parse_number(argv[1]);
