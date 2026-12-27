@@ -19,6 +19,20 @@ void print_character(char *message) {
       }// while
       outb(COM1_PORT, (uint8_t)*p++);
    }// while
+#elif defined(__ARM__) || defined(__arm__) || defined(__aarch64__)
+   volatile uint32_t *pl011_fr = (volatile uint32_t *)UART_STATUS;
+   volatile uint32_t *pl011_dr = (volatile uint32_t *)SCREEN_ADDRESS;
+   const char *p = message;
+   while (*p != '\0') {
+      while ((*pl011_fr & 0x20) != 0) {
+      }// while
+      char ch = *p++;
+      if (__builtin_expect(ch == '\010' || ch == '\177', 0)) {
+         *pl011_dr = (uint32_t)'\010';
+      } else {
+         *pl011_dr = (uint32_t)(uint8_t)ch;
+      }// if
+   }// while
 #else
    volatile uint8_t *uart_status_pointer = (volatile uint8_t *)UART_STATUS;
    volatile uint8_t *screen_address_pointer = (volatile uint8_t *)SCREEN_ADDRESS;
