@@ -50,6 +50,8 @@ impl<T> SyncCell<T> {
     }
 }
 
+const MAX_AUTH_FAILURES: usize = 5;
+static AUTH_FAILURES: AtomicUsize = AtomicUsize::new(0);
 static IS_AUTHENTICATED: AtomicBool = AtomicBool::new(false);
 static ACTIVE_SSH_KEY_LEN: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE_SSH_KEY: SyncCell<[u8; SSH_KEY_LEN]> = SyncCell::new([0u8; SSH_KEY_LEN]);
@@ -405,6 +407,32 @@ impl Sha256 {
     }// finalize
 }// sha256
 
+fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+    let mut k_block = [0u8; 64];
+    if key.len() > 64 {
+        let mut kh = Sha256::new();
+        kh.update(key);
+        let digest = kh.finalize();
+        k_block[..32].copy_from_slice(&digest);
+    } else {
+        k_block[..key.len()].copy_from_slice(key);
+    }
+    let mut ipad = [0x36u8; 64];
+    let mut opad = [0x5cu8; 64];
+    for i in 0..64 {
+        ipad[i] ^= k_block[i];
+        opad[i] ^= k_block[i];
+    }
+    let mut inner = Sha256::new();
+    inner.update(&ipad);
+    inner.update(msg);
+    let inner_hash = inner.finalize();
+    let mut outer = Sha256::new();
+    outer.update(&opad);
+    outer.update(&inner_hash);
+    outer.finalize()
+}// hmac_sha256
+
 static PRIVATE_BUFFER: SyncCell<[u8; MAX_PAYLOAD_SIZE]> = SyncCell::new([0u8; MAX_PAYLOAD_SIZE]);
 
 fn security_panic(mail_ptr: *mut Mail) -> ! {
@@ -468,20 +496,21 @@ pub fn trap_handler(mail_ptr: *mut Mail) {
             }
         }// get random
         3 => {
-            let mut hasher = Sha256::new();
-            hasher.update(safe_slice);
-            hasher.update(KERNEL_UPDATE_KEY);
-            let digest = hasher.finalize();
-            let sig_len = unsafe { core::ptr::read_volatile(core::ptr::addr_of!((*mail_ptr).signature_len)) } as usize;
-            let eff_sig_len = core::cmp::min(sig_len, 64);
-            let mut given_sig = [0u8; 64];
-            unsafe {
-                core::ptr::copy_nonoverlapping(core::ptr::addr_of!((*mail_ptr).signature) as *const u8, given_sig.as_mut_ptr(), eff_sig_len);
-            }
-            if eff_sig_len >= 32 && constant_time_eq(&digest, &given_sig[..32]) {
-                status = STATUS_SUCCESS;
-            } else {
+            if KERNEL_UPDATE_KEY.is_empty() {
                 status = STATUS_ERR_SIG_MISMATCH;
+            } else {
+                let digest = hmac_sha256(KERNEL_UPDATE_KEY, safe_slice);
+                let sig_len = unsafe { core::ptr::read_volatile(core::ptr::addr_of!((*mail_ptr).signature_len)) } as usize;
+                let eff_sig_len = core::cmp::min(sig_len, 64);
+                let mut given_sig = [0u8; 64];
+                unsafe {
+                    core::ptr::copy_nonoverlapping(core::ptr::addr_of!((*mail_ptr).signature) as *const u8, given_sig.as_mut_ptr(), eff_sig_len);
+                }
+                if eff_sig_len >= 32 && constant_time_eq(&digest, &given_sig[..32]) {
+                    status = STATUS_SUCCESS;
+                } else {
+                    status = STATUS_ERR_SIG_MISMATCH;
+                }
             }
         }// check signature
         4 => {
@@ -504,23 +533,30 @@ pub fn trap_handler(mail_ptr: *mut Mail) {
             }
         }// is malware
         5 => {
-            let mut diff = 0u8;
-            let matched = if safe_slice.len() != CREATOR_KEY.len() || SEED.is_empty() || CREATOR_KEY.is_empty() {
-                false
-            } else {
-                for i in 0..safe_slice.len() {
-                    let seed_byte = SEED[i % SEED.len()];
-                    let expected_plain = CREATOR_KEY[i] ^ seed_byte;
-                    diff |= safe_slice[i] ^ expected_plain;
-                }
-                diff == 0
-            };
-            if matched {
-                IS_AUTHENTICATED.store(true, Ordering::Release);
-                status = STATUS_SUCCESS;
-            } else {
+            if AUTH_FAILURES.load(Ordering::Acquire) >= MAX_AUTH_FAILURES {
                 IS_AUTHENTICATED.store(false, Ordering::Release);
                 status = STATUS_ERR_AUTH_FAILED;
+            } else {
+                let mut diff = 0u8;
+                let matched = if safe_slice.len() != CREATOR_KEY.len() || SEED.is_empty() || CREATOR_KEY.is_empty() {
+                    false
+                } else {
+                    for i in 0..safe_slice.len() {
+                        let seed_byte = SEED[i % SEED.len()];
+                        let expected_plain = CREATOR_KEY[i] ^ seed_byte;
+                        diff |= safe_slice[i] ^ expected_plain;
+                    }
+                    diff == 0
+                };
+                if matched {
+                    AUTH_FAILURES.store(0, Ordering::Release);
+                    IS_AUTHENTICATED.store(true, Ordering::Release);
+                    status = STATUS_SUCCESS;
+                } else {
+                    AUTH_FAILURES.fetch_add(1, Ordering::AcqRel);
+                    IS_AUTHENTICATED.store(false, Ordering::Release);
+                    status = STATUS_ERR_AUTH_FAILED;
+                }
             }
         }// validate creds
         6 => {
@@ -570,6 +606,9 @@ pub fn trap_handler(mail_ptr: *mut Mail) {
 #[no_mangle]
 pub extern "C" fn boot_neo(mailbox_addr: usize, kernel_base: usize, kernel_len: usize, expected_kernel_hash: *const u8) -> ! {
     let mail_ptr = mailbox_addr as *mut Mail;
+    if mail_ptr.is_null() || kernel_base == 0 || kernel_len == 0 || expected_kernel_hash.is_null() {
+        security_panic(mail_ptr);
+    }
     let exp_hash = unsafe { core::slice::from_raw_parts(expected_kernel_hash, HASH_LEN) };
     let kernel_slice = unsafe { core::slice::from_raw_parts(kernel_base as *const u8, kernel_len) };
     let mut hasher = Sha256::new();
