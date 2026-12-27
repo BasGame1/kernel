@@ -6,6 +6,7 @@ out/
 */*/*.o
 */*/*.a
 scripts/count.sh
+scripts/benchmark.sh
 todo.txt
 asccii.art
 qemu*.core
