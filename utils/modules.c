@@ -36,7 +36,8 @@ int register_module(struct kernel_module *mod) {
       }// if
    }// for
 
-   module_registry[module_count++] = mod;
+   size_t slot = module_count++;
+   module_registry[slot] = mod;
    mod->is_loaded = true;
    mod->is_userspace_accessible = true;
 
@@ -45,6 +46,12 @@ int register_module(struct kernel_module *mod) {
       if (res != 0) {
          errorn("module: module init callback returned failure");
          mod->is_loaded = false;
+         mod->is_userspace_accessible = false;
+         if (slot == module_count - 1) {
+            module_registry[--module_count] = NULL;
+         } else {
+            module_registry[slot] = NULL;
+         }// if
          return res;
       }// if
    }// if
