@@ -1,8 +1,9 @@
 #![no_std]
 
 use core::arch::asm;
+use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
-use core::sync::atomic::{compiler_fence, Ordering};
+use core::sync::atomic::{compiler_fence, AtomicBool, AtomicUsize, Ordering};
 
 pub const MALWARE_RAW: &str = include_str!("malware-list");
 pub const BUILD_SIGNATURE: &[u8] = include_bytes!("build.sig");
@@ -37,13 +38,28 @@ pub struct Mail {
     pub random: u64,
 }// mail
 
-static mut IS_AUTHENTICATED: bool = false;
-static mut ACTIVE_SSH_KEY_LEN: usize = 0;
-static mut ACTIVE_SSH_KEY: [u8; SSH_KEY_LEN] = [0u8; SSH_KEY_LEN];
-static mut SSH_KEY_ACTIVE: bool = false;
-static mut MALWARE_DB: [[u8; HASH_LEN]; MAX_MALWARE_ENTRIES] = [[0u8; HASH_LEN]; MAX_MALWARE_ENTRIES];
-static mut MALWARE_COUNT: usize = 0;
-static mut PRNG_STATE: u64 = 0x5EED_FEED_BAAD_F00D;
+struct SyncCell<T>(UnsafeCell<T>);
+unsafe impl<T> Sync for SyncCell<T> {}
+impl<T> SyncCell<T> {
+    const fn new(val: T) -> Self {
+        Self(UnsafeCell::new(val))
+    }
+    #[inline(always)]
+    fn get(&self) -> *mut T {
+        self.0.get()
+    }
+}
+
+static IS_AUTHENTICATED: AtomicBool = AtomicBool::new(false);
+static ACTIVE_SSH_KEY_LEN: AtomicUsize = AtomicUsize::new(0);
+static ACTIVE_SSH_KEY: SyncCell<[u8; SSH_KEY_LEN]> = SyncCell::new([0u8; SSH_KEY_LEN]);
+static SSH_KEY_ACTIVE: AtomicBool = AtomicBool::new(false);
+static MALWARE_DB: SyncCell<[[u8; HASH_LEN]; MAX_MALWARE_ENTRIES]> =
+    SyncCell::new([[0u8; HASH_LEN]; MAX_MALWARE_ENTRIES]);
+static MALWARE_COUNT: AtomicUsize = AtomicUsize::new(0);
+static DRBG_STATE: SyncCell<[u8; HASH_LEN]> = SyncCell::new([0u8; HASH_LEN]);
+static DRBG_COUNTER: SyncCell<u64> = SyncCell::new(0);
+static DRBG_SEEDED: AtomicBool = AtomicBool::new(false);
 
 #[inline(always)]
 fn get_cpu_timer_cycles() -> u64 {
@@ -169,11 +185,30 @@ fn get_random_number() -> u64 {
         return hw_rand;
     }// if
     let cycles = get_cpu_timer_cycles();
+    if SEED.is_empty() && cycles == 0 {
+        return 0;
+    }// if
     unsafe {
-        PRNG_STATE = PRNG_STATE
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(cycles | 1);
-        PRNG_STATE
+        let state = &mut *DRBG_STATE.get();
+        let counter = &mut *DRBG_COUNTER.get();
+        if !DRBG_SEEDED.load(Ordering::Acquire) {
+            let mut init = Sha256::new();
+            init.update(SEED);
+            init.update(&cycles.to_le_bytes());
+            *state = init.finalize();
+            DRBG_SEEDED.store(true, Ordering::Release);
+        }// if
+        *counter = counter.wrapping_add(1);
+        let mut h = Sha256::new();
+        h.update(state);
+        h.update(&counter.to_le_bytes());
+        h.update(&cycles.to_le_bytes());
+        let block = h.finalize();
+        *state = block;
+        u64::from_le_bytes([
+            block[0], block[1], block[2], block[3],
+            block[4], block[5], block[6], block[7],
+        ])
     }// unsafe
 }// get_random_number
 
@@ -237,7 +272,7 @@ fn parse_malware_list() {
             }// for
             if valid {
                 unsafe {
-                    MALWARE_DB[count] = digest;
+                    (*MALWARE_DB.get())[count] = digest;
                 }// unsafe
                 count += 1;
                 i += 64;
@@ -246,9 +281,7 @@ fn parse_malware_list() {
         }// bytes.len
         i += 1;
     }// while
-    unsafe {
-        MALWARE_COUNT = count;
-    }// unsafe
+    MALWARE_COUNT.store(count, Ordering::Release);
 }// parse_malware_list
 
 struct Sha256 {
@@ -372,7 +405,7 @@ impl Sha256 {
     }// finalize
 }// sha256
 
-static mut PRIVATE_BUFFER: [u8; MAX_PAYLOAD_SIZE] = [0u8; MAX_PAYLOAD_SIZE];
+static PRIVATE_BUFFER: SyncCell<[u8; MAX_PAYLOAD_SIZE]> = SyncCell::new([0u8; MAX_PAYLOAD_SIZE]);
 
 fn security_panic(mail_ptr: *mut Mail) -> ! {
     if !mail_ptr.is_null() {
@@ -407,7 +440,7 @@ pub fn trap_handler(mail_ptr: *mut Mail) {
     }
 
     let safe_slice = unsafe {
-        let buf_ptr = core::ptr::addr_of_mut!(PRIVATE_BUFFER) as *mut u8;
+        let buf_ptr = (*PRIVATE_BUFFER.get()).as_mut_ptr();
         let payload_ptr = core::ptr::addr_of!((*mail_ptr).payload) as *const u8;
         core::ptr::copy_nonoverlapping(payload_ptr, buf_ptr, payload_len);
         core::slice::from_raw_parts(buf_ptr, payload_len)
@@ -455,10 +488,10 @@ pub fn trap_handler(mail_ptr: *mut Mail) {
             let mut hasher = Sha256::new();
             hasher.update(safe_slice);
             let file_hash = hasher.finalize();
-            let count = unsafe { MALWARE_COUNT };
+            let count = MALWARE_COUNT.load(Ordering::Acquire);
             let mut is_found = false;
             for i in 0..count {
-                let db_hash = unsafe { &MALWARE_DB[i] };
+                let db_hash = unsafe { &(*MALWARE_DB.get())[i] };
                 if constant_time_eq(&file_hash, db_hash) {
                     is_found = true;
                     break;
@@ -471,56 +504,55 @@ pub fn trap_handler(mail_ptr: *mut Mail) {
             }
         }// is malware
         5 => {
-            let mut matched = true;
-            if safe_slice.len() != CREATOR_KEY.len() || SEED.is_empty() || CREATOR_KEY.is_empty() {
-                matched = false;
+            let mut diff = 0u8;
+            let matched = if safe_slice.len() != CREATOR_KEY.len() || SEED.is_empty() || CREATOR_KEY.is_empty() {
+                false
             } else {
                 for i in 0..safe_slice.len() {
                     let seed_byte = SEED[i % SEED.len()];
                     let expected_plain = CREATOR_KEY[i] ^ seed_byte;
-                    if safe_slice[i] != expected_plain {
-                        matched = false;
-                    }
+                    diff |= safe_slice[i] ^ expected_plain;
                 }
-            }
+                diff == 0
+            };
             if matched {
-                unsafe { IS_AUTHENTICATED = true; }
+                IS_AUTHENTICATED.store(true, Ordering::Release);
                 status = STATUS_SUCCESS;
             } else {
-                unsafe { IS_AUTHENTICATED = false; }
+                IS_AUTHENTICATED.store(false, Ordering::Release);
                 status = STATUS_ERR_AUTH_FAILED;
             }
         }// validate creds
         6 => {
-            if unsafe { !IS_AUTHENTICATED } {
+            if !IS_AUTHENTICATED.load(Ordering::Acquire) {
                 status = STATUS_ERR_AUTH_FAILED;
             } else if payload_len <= SSH_KEY_LEN && payload_len > 0 {
                 unsafe {
-                    ACTIVE_SSH_KEY = [0u8; SSH_KEY_LEN];
-                    ACTIVE_SSH_KEY[..payload_len].copy_from_slice(safe_slice);
-                    ACTIVE_SSH_KEY_LEN = payload_len;
-                    SSH_KEY_ACTIVE = true;
+                    let key_buf = &mut *ACTIVE_SSH_KEY.get();
+                    *key_buf = [0u8; SSH_KEY_LEN];
+                    key_buf[..payload_len].copy_from_slice(safe_slice);
                 }
+                ACTIVE_SSH_KEY_LEN.store(payload_len, Ordering::Release);
+                SSH_KEY_ACTIVE.store(true, Ordering::Release);
                 status = STATUS_SUCCESS;
             } else {
                 status = STATUS_ERR_PAYLOAD_OVERSIZED;
             }
         }// 6
         7 => {
-            if unsafe { !IS_AUTHENTICATED } {
+            if !IS_AUTHENTICATED.load(Ordering::Acquire) {
                 status = STATUS_ERR_AUTH_FAILED;
-            } else {
+            } else if SSH_KEY_ACTIVE.load(Ordering::Acquire) {
+                let key_len = ACTIVE_SSH_KEY_LEN.load(Ordering::Acquire);
                 unsafe {
-                    if SSH_KEY_ACTIVE {
-                        let dest_ptr = core::ptr::addr_of_mut!((*mail_ptr).payload) as *mut u8;
-                        let src_ptr = core::ptr::addr_of!(ACTIVE_SSH_KEY) as *const u8;
-                        core::ptr::copy_nonoverlapping(src_ptr, dest_ptr, ACTIVE_SSH_KEY_LEN);
-                        core::ptr::write_volatile(core::ptr::addr_of_mut!((*mail_ptr).payload_len), ACTIVE_SSH_KEY_LEN as u32);
-                        status = STATUS_SUCCESS;
-                    } else {
-                        status = STATUS_ERR_AUTH_FAILED;
-                    }
+                    let dest_ptr = core::ptr::addr_of_mut!((*mail_ptr).payload) as *mut u8;
+                    let src_ptr = (*ACTIVE_SSH_KEY.get()).as_ptr();
+                    core::ptr::copy_nonoverlapping(src_ptr, dest_ptr, key_len);
+                    core::ptr::write_volatile(core::ptr::addr_of_mut!((*mail_ptr).payload_len), key_len as u32);
                 }
+                status = STATUS_SUCCESS;
+            } else {
+                status = STATUS_ERR_AUTH_FAILED;
             }
         }// 7
         _ => {
