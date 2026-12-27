@@ -486,8 +486,44 @@ int ext2_read(const char *path, void *buffer, uint32_t count, uint32_t offset) {
    return (int)bytes_read;
 }// ext2_read
 
+#ifndef __NO_BOOT_PROTECT__
+static bool is_protected_boot_path(const char *path) {
+   if (!path) {
+      return false;
+   }// if
+   if (path[0] == '/' && path[1] == 'b' && path[2] == 'o' && path[3] == 'o' && path[4] == 't' &&
+       (path[5] == '/' || path[5] == '\0')) {
+      return true;
+   }// if
+   return false;
+}// is_protected_boot_path
+#endif
+
+static bool caller_can_modify_boot(const char *path) {
+#ifdef __NO_BOOT_PROTECT__
+   (void)path;
+   return true;
+#else
+   if (!is_protected_boot_path(path)) {
+      return true;
+   }// if
+   if (current_pid == -1) {
+      return true;
+   }// if
+   struct process *curr = get_process_by_pid_fast((uint32_t)current_pid);
+   if (curr && curr->gid == UPDATE_PROCESS_GID) {
+      return true;
+   }// if
+   errorn("ext2: write/modify on protected /boot partition denied");
+   return false;
+#endif
+}// caller_can_modify_boot
+
 int ext2_update(const char *path, uint32_t mode, uint32_t mtime) {
    if (path == NULL || !ext2_ready) {
+      return -1;
+   }// if
+   if (!caller_can_modify_boot(path)) {
       return -1;
    }// if
    uint32_t ino = ext2_resolve_path(path);
@@ -996,6 +1032,9 @@ int ext2_remove(const char *path) {
    if (!ext2_ready) {
       return -1;
    }// if
+   if (!caller_can_modify_boot(path)) {
+      return -1;
+   }// if
    char parent_path[256];
    const char *filename = NULL;
    uint32_t name_len = 0;
@@ -1142,6 +1181,9 @@ int ext2_remove(const char *path) {
 
 int ext2_write(const char *path, const void *buffer, uint32_t count, uint32_t offset) {
    if (path == NULL || buffer == NULL || !ext2_ready) {
+      return -1;
+   }// if
+   if (!caller_can_modify_boot(path)) {
       return -1;
    }// if
    if (count > 0 && offset > 0xFFFFFFFF - count) {

@@ -7,6 +7,7 @@
 #include "include/userspace.h"
 #include "include/linux_service.h"
 #include "include/drivers.h"
+#include "include/security.h"
 
 uintptr_t mtime = 0;
 uintptr_t mtimecmp = 0;
@@ -28,6 +29,13 @@ extern void kernel_init() {
    infon("Starting Virtual Memory");
    init_virtual_memory();
    successn("Virtual Memory Started");
+
+#ifdef __USE_KASLR__
+   kaslr_init();
+#endif
+#ifdef __USE_FUNC_HASH__
+   func_hash_init();
+#endif
    
    infon("Starting Trap Handlers");
    for (uint32_t i = 0; i < 16; i++) {
