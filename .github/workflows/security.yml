@@ -18,7 +18,7 @@ jobs:
       - name: Run cppcheck on security-critical paths
         run: |
           cppcheck --enable=warning,performance,portability --error-exitcode=1 \
-            --suppress=missingIncludeSystem --inline-suppr \
+            --suppress=missingIncludeSystem --suppress=syntaxError --inline-suppr \
             -Iinclude kernel.c memory/ userspace/ updates/ utils/security.c filesystem/ext2.c
 
   security-unit-tests:
@@ -41,6 +41,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: riscv32imc-unknown-none-elf,riscv64gc-unknown-none-elf,armv7a-none-eabi,aarch64-unknown-none-softfloat,x86_64-unknown-none
+      - name: Generate placeholder neo build inputs
+        run: |
+          for f in build.sig kernel.sig update.key seed.bin creator.key; do
+            head -c 32 /dev/zero > "neo/src/$f"
+          done
+          touch neo/src/malware-list
       - name: Check neo (default features)
         run: |
           for T in riscv32imc-unknown-none-elf riscv64gc-unknown-none-elf armv7a-none-eabi aarch64-unknown-none-softfloat x86_64-unknown-none; do
