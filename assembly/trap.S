@@ -52,7 +52,6 @@ trap_vector:
     lw x1, 0(sp)
     csrw mepc, x1
 
-    lw x1, 4(sp)
     lw x3, 12(sp)
     lw x4, 16(sp)
     lw x5, 20(sp)
@@ -82,13 +81,15 @@ trap_vector:
     lw x29, 116(sp)
     lw x30, 120(sp)
     lw x31, 124(sp)
-    
-    lw x2, 8(sp)
-    bnez x2, 2f
-    addi sp, sp, 128
-    mret
-2:
+
+    lw x1, 8(sp)
+    beqz x1, 3f
     addi x1, sp, 128
     csrw mscratch, x1
-    mv sp, x2
+    lw x1, 4(sp)
+    lw sp, 8(sp)
+    mret
+3:
+    lw x1, 4(sp)
+    addi sp, sp, 128
     mret
