@@ -183,9 +183,11 @@ extern struct trap_frame *trap_handler(struct trap_frame *frame) {
       }// if
    }// if hardware
 #elif defined(__X86__) || defined(__i386__) || defined(__x86_64__)
-   errorn("trap_handler: x86 vector dispatch not wired");
+   fataln("trap_handler: x86 vector dispatch not wired");
+   __builtin_unreachable();
 #else
-   errorn("trap_handler: arm32 trap cause not wired");
+   fataln("trap_handler: arm32 trap cause not wired");
+   __builtin_unreachable();
 #endif
    return schedule(frame);
 }// trap_handler
