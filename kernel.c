@@ -9,7 +9,7 @@
 #include "include/drivers.h"
 
 uintptr_t mtime = 0;
-uintptr_t mtimemcp = 0;
+uintptr_t mtimecmp = 0;
 handler_t interrupt_handlers[16];
 handler_t exception_handlers[16];
 
@@ -130,22 +130,27 @@ extern struct trap_frame *trap_handler(struct trap_frame *frame) {
       return frame;
    }// if
 
+#if defined(__RISCV__) || defined(__riscv) || defined(__aarch64__)
 #if defined(__RISCV__) || defined(__riscv)
    uintptr_t cause;
    asm volatile("csrr %0, mcause" : "=r" (cause));
    bool is_hardware = ((intptr_t)cause < 0);
    uint32_t trap_reason = (uint32_t)(cause & 0xFFF);
-#elif defined(__X86__) || defined(__i386__) || defined(__x86_64__)
-   bool is_hardware = true;
-   uint32_t trap_reason = 7;
 #else
+   uintptr_t esr;
+   asm volatile("mrs %0, esr_el1" : "=r"(esr));
+   uint32_t ec = (uint32_t)((esr >> 26) & 0x3F);
    bool is_hardware = false;
-   uint32_t trap_reason = 8;
+   uint32_t trap_reason = (ec == 0x15) ? 8 : 0;
+   if (ec != 0x15) {
+      errorn("trap_handler: unhandled aarch64 exception");
+      return schedule(frame);
+   }// if
 #endif
 
    if (__builtin_expect(trap_reason > 15, 0)) {
       fataln("trap reason is bigger than 15");
-      return schedule(frame);
+      __builtin_unreachable();
    }// if
    
    if (!is_hardware) {
@@ -169,5 +174,10 @@ extern struct trap_frame *trap_handler(struct trap_frame *frame) {
          }// if
       }// if
    }// if hardware
+#elif defined(__X86__) || defined(__i386__) || defined(__x86_64__)
+   errorn("trap_handler: x86 vector dispatch not wired");
+#else
+   errorn("trap_handler: arm32 trap cause not wired");
+#endif
    return schedule(frame);
 }// trap_handler

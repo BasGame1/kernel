@@ -1,79 +1,73 @@
 #include "../include/userspace.h"
 #include "../include/gid.h"
 
+static void print_tagged(char *tag, char *reason, bool newline) {
+   print(tag);
+   if (reason) {
+      print(reason);
+   }// if
+   if (newline) {
+      print("\n");
+   }// if
+}// print_tagged
+
+static void halt_forever(void) {
+   while (1) {
+#if defined(__X86__) || defined(__i386__) || defined(__x86_64__)
+      asm volatile("hlt");
+#else
+      asm volatile("wfi");
+#endif
+   }// while
+}// halt_forever
+
 void debugn(char *reason) {
-   char *message = concat("\e[0;93m[DEBUG]\e[0;0m ", reason);
-   print(message);
-   print("\n");
+   print_tagged("\e[0;93m[DEBUG]\e[0;0m ", reason, true);
 }// debug
 
 void errorn(char *reason) {
-   char *message = concat("\e[0;31m[ERROR]\e[0;0m ", reason);
-   print(message);
-   print("\n");
+   print_tagged("\e[0;31m[ERROR]\e[0;0m ", reason, true);
 }// error
 
 void fataln(char *reason) {
-   char *message = concat("\e[0;91m[ERROR]\e[0;0m ", reason);
-   print(message);
-   print("\n");
-   while (1) {
-#if defined(__X86__) || defined(__i386__) || defined(__x86_64__)
-      asm volatile("hlt");
-#else
-      asm volatile("wfi");
-#endif
-   }// while
+   print_tagged("\e[0;91m[ERROR]\e[0;0m ", reason, true);
+   halt_forever();
 }// fatal
 
 void successn(char *reason) {
-   char *message = concat("\e[0;32m[SUCCESS]\e[0;0m ", reason);
-   print(message);
-   print("\n");
+   print_tagged("\e[0;32m[SUCCESS]\e[0;0m ", reason, true);
 }// success
 
 void infon(char *reason) {
-   char *message = concat("\e[0;33m[INFO]\e[0;0m ", reason);
-   print(message);
-   print("\n");
+   print_tagged("\e[0;33m[INFO]\e[0;0m ", reason, true);
 }// info
 
 void debug(char *reason) {
-   char *message = concat("\e[0;93m[DEBUG]\e[0;0m ", reason);
-   print(message);
+   print_tagged("\e[0;93m[DEBUG]\e[0;0m ", reason, false);
 }// debug
 
 void error(char *reason) {
-   char *message = concat("\e[0;31m[ERROR]\e[0;0m ", reason);
-   print(message);
+   print_tagged("\e[0;31m[ERROR]\e[0;0m ", reason, false);
 }// error
 
 void fatal(char *reason) {
-   char *message = concat("\e[0;91m[ERROR]\e[0;0m ", reason);
-   print(message);
-   print("\n");
-   while (1) {
-#if defined(__X86__) || defined(__i386__) || defined(__x86_64__)
-      asm volatile("hlt");
-#else
-      asm volatile("wfi");
-#endif
-   }// while
+   print_tagged("\e[0;91m[ERROR]\e[0;0m ", reason, true);
+   halt_forever();
 }// fatal
 
 void success(char *reason) {
-   char *message = concat("\e[0;32m[SUCCESS]\e[0;0m ", reason);
-   print(message);
+   print_tagged("\e[0;32m[SUCCESS]\e[0;0m ", reason, false);
 }// success
 
 void info(char *reason) {
-   char *message = concat("\e[0;33m[INFO]\e[0;0m ", reason);
-   print(message);
+   print_tagged("\e[0;33m[INFO]\e[0;0m ", reason, false);
 }// info
 
 void printn(char *message) {
-   char *temporal = concat(message, "\n");
-   print_character(temporal);
+   if (message) {
+      print_character(message);
+   }// if
+   print_character("\n");
 }// printn
     
 void print_service_process(void) {

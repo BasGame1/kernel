@@ -17,7 +17,7 @@ extern void *memcpy(void *dest, const void *src, size_t n);
 extern void *memset(void *dest, int val, size_t len);
 
 extern uintptr_t mtime;
-extern uintptr_t mtimemcp;
+extern uintptr_t mtimecmp;
 typedef void (*handler_t)(void);
 extern handler_t interrupt_handlers[16];
 extern handler_t exception_handlers[16];
@@ -117,6 +117,7 @@ extern void _enteruserspace(uintptr_t entry, uintptr_t user_stack_top);
 extern void divide_memory(uintptr_t start, uintptr_t end);
 extern uintptr_t allocate_memory();
 extern void free_memory(uintptr_t *current_full_page);
+extern uintptr_t get_detected_end_of_memory(void);
 
 extern void test_user_program(void);
 extern void userspace_init(void);
