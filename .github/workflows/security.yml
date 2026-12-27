@@ -1,0 +1,53 @@
+name: Security & Build Checks
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+
+jobs:
+  static-analysis:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install analysis tools
+        run: sudo apt-get update && sudo apt-get install -y cppcheck gcc
+      - name: Run repository security scanner
+        run: ./scripts/security_scan.sh
+      - name: Run cppcheck on security-critical paths
+        run: |
+          cppcheck --enable=warning,performance,portability --error-exitcode=1 \
+            --suppress=missingIncludeSystem --inline-suppr \
+            -Iinclude kernel.c memory/ userspace/ updates/ utils/security.c filesystem/ext2.c
+
+  security-unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run ASan/UBSan security tests
+        run: |
+          gcc -O1 -g -Wall -Wextra -Werror \
+            -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -D__USE_KASLR__ -D__USE_FUNC_HASH__ -D__USE_AUDIT__ \
+            -Iinclude tests/security_test.c utils/security.c \
+            -o /tmp/security_test
+          /tmp/security_test
+
+  neo-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: riscv32imc-unknown-none-elf,riscv64gc-unknown-none-elf,armv7a-none-eabi,aarch64-unknown-none-softfloat,x86_64-unknown-none
+      - name: Check neo (default features)
+        run: |
+          for T in riscv32imc-unknown-none-elf riscv64gc-unknown-none-elf armv7a-none-eabi aarch64-unknown-none-softfloat x86_64-unknown-none; do
+            cargo check --manifest-path neo/Cargo.toml --target "$T"
+          done
+      - name: Check neo (efuses + rpmb)
+        run: |
+          for T in riscv32imc-unknown-none-elf riscv64gc-unknown-none-elf armv7a-none-eabi aarch64-unknown-none-softfloat x86_64-unknown-none; do
+            cargo check --manifest-path neo/Cargo.toml --target "$T" --features "efuses rpmb"
+          done
