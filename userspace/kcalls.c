@@ -14,14 +14,15 @@ extern long antartica_syscall_dispatch(struct trap_frame *frame);
 #define IPC_SAFE_MSG_SIZE 64
 
 static inline bool is_valid_user_buf(const void *ptr, size_t size) {
-   if (__builtin_expect(!ptr, 0)) {
+   if (__builtin_expect(!ptr || size == 0, 0)) {
       return false;
    }// if
    uintptr_t addr = (uintptr_t)ptr;
-   if (__builtin_expect(addr >= START_MEMORY && addr < END_MEMORY, 0)) {
+   uintptr_t end;
+   if (__builtin_expect(__builtin_add_overflow(addr, size, &end), 0)) {
       return false;
    }// if
-   if (__builtin_expect(addr + size < addr, 0)) {
+   if (__builtin_expect(addr < END_MEMORY && end > START_MEMORY, 0)) {
       return false;
    }// if
    return true;
@@ -128,6 +129,10 @@ uint32_t kcall_ipc_recv(uint32_t src_pid, void *message_buf) {
    }// if
 
    if (src_pid != 0) {
+      if (!check_gid_permission(src_pid, curr->pid)) {
+         errorn("gid not compatible for ipc recv, permission denied");
+         return (uint32_t)-1;
+      }// if
       struct process *sender = get_process_by_pid_fast(src_pid);
       if (sender && sender->state == PROCESS_BLOCKED_SEND && sender->ipc_target_pid == curr->pid) {
          if (message_buf && sender->ipc_msg_buf) {
@@ -142,6 +147,9 @@ uint32_t kcall_ipc_recv(uint32_t src_pid, void *message_buf) {
    } else {
       for (uint32_t i = 0; i < MAX_PROCESSES; i++) {
          if (processes[i].state == PROCESS_BLOCKED_SEND && processes[i].ipc_target_pid == curr->pid) {
+            if (!check_gid_permission(processes[i].pid, curr->pid)) {
+               continue;
+            }// if
             if (message_buf && processes[i].ipc_msg_buf) {
                copy_ipc_msg_64(message_buf, processes[i].ipc_msg_buf);
             }// if
@@ -183,11 +191,11 @@ uint32_t kcall_ipc_call(uint32_t dest_pid, void *msg, void *reply) {
       if (dest_pid >= MIN_PID && dest_pid < MAX_PID) {
          direct_handoff_idx = (int)pid_to_slot[dest_pid - MIN_PID];
       }// if
+      curr->state = PROCESS_BLOCKED_RECV;
+      curr->ipc_msg_buf = reply;
    } else {
-      kcall_ipc_send(dest_pid, msg);
+      return kcall_ipc_send(dest_pid, msg);
    }// if
-   curr->state = PROCESS_BLOCKED_RECV;
-   curr->ipc_msg_buf = reply;
    return 0;
 }// kcall_ipc_call
 
@@ -304,8 +312,16 @@ uint32_t user_get_pid_by_gid(uint32_t gid) {
 uintptr_t x86_kcall_handler(uintptr_t nr, uintptr_t a0, uintptr_t a1, uintptr_t a2) {
    switch (nr) {
       case KCALL_IPC_CALL:
+         if (current_pid != -1 && !check_gid_permission((uint32_t)current_pid, (uint32_t)a0)) {
+            errorn("gid not compatible, permission denied");
+            return (uintptr_t)-1;
+         }// if
          return kcall_ipc_call((uint32_t)a0, (void *)a1, (void *)a2);
       case KCALL_IPC_SEND:
+         if (current_pid != -1 && !check_gid_permission((uint32_t)current_pid, (uint32_t)a0)) {
+            errorn("gid not compatible, permission denied");
+            return (uintptr_t)-1;
+         }// if
          return kcall_ipc_send((uint32_t)a0, (void *)a1);
       case KCALL_IPC_RECV:
          return kcall_ipc_recv((uint32_t)a0, (void *)a1);
@@ -313,8 +329,17 @@ uintptr_t x86_kcall_handler(uintptr_t nr, uintptr_t a0, uintptr_t a1, uintptr_t 
          return 0;
       case KCALL_GET_PID_BY_GID:
          return get_pid_by_gid((uint32_t)a0);
-      case PKCALL_MAP_DEVICE:
+      case PKCALL_MAP_DEVICE: {
+         if (current_pid == -1) {
+            return (uintptr_t)-1;
+         }// if
+         struct process *curr = get_process_by_pid_fast((uint32_t)current_pid);
+         if (!curr || !verify_pkcall(curr->gid, (uint32_t)a2)) {
+            errorn("pkcall rejected for invalid or incorrect sid");
+            return (uintptr_t)-1;
+         }// if
          return pkcall_map_device(a0, a1);
+      }// case PKCALL_MAP_DEVICE
       default:
          return (uintptr_t)-1;
    }// switch

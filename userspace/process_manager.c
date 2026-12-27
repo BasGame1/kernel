@@ -52,14 +52,15 @@ bool check_gid_permission(uint32_t sender_pid, uint32_t receiver_pid) {
 #endif
    if (receiver->gid == sender->gid || receiver->gid == SYSTEM_GID || sender->gid == SYSTEM_GID) {
       return true;
-   } else if ((receiver->gid == KEYBOARD_GID && sender->gid == SYSTEM_GID) || 
-         (receiver->gid == VIRTIO_GID && sender->gid == FS_GID) || 
-         (receiver->gid == FS_GID && sender->gid == UPDATE_PROCESS_GID) || 
-         (sender->gid == FS_GID && receiver->gid == UPDATE_PROCESS_GID) || 
-         receiver->gid == ANTARTICA_GID || 
-         sender->gid == ANTARTICA_GID || 
-         receiver->gid == LINUX_MODULE_GID || 
-         sender->gid == LINUX_MODULE_GID) {
+   } else if ((receiver->gid == VIRTIO_GID && sender->gid == FS_GID) ||
+         (receiver->gid == FS_GID && sender->gid == UPDATE_PROCESS_GID) ||
+         (sender->gid == FS_GID && receiver->gid == UPDATE_PROCESS_GID) ||
+         ((sender->gid == ANTARTICA_GID || sender->gid == LINUX_MODULE_GID) &&
+          (receiver->gid == FS_GID || receiver->gid == SCREEN_GID ||
+           receiver->gid == KEYBOARD_GID || receiver->gid == PRINT_GID)) ||
+         ((receiver->gid == ANTARTICA_GID || receiver->gid == LINUX_MODULE_GID) &&
+          (sender->gid == FS_GID || sender->gid == SCREEN_GID ||
+           sender->gid == KEYBOARD_GID || sender->gid == PRINT_GID))) {
       return true;
    } else {
       errorn("Receiver and sender communication blocked due to different gid");
@@ -159,8 +160,11 @@ uint32_t create_process(void *entry, uint32_t gid) {
    uintptr_t user_stack = user_stack_page + 4096;
    uintptr_t kernel_stack = kernel_stack_page + 4096;
    extern uintptr_t *root_directory;
-   if (root_directory) {
-      map_virtual_memory(root_directory, user_stack_page, user_stack_page, (PTE_RW | PTE_U));
+   if (root_directory && !map_virtual_memory(root_directory, user_stack_page, user_stack_page, (PTE_RW | PTE_U))) {
+      errorn("Failed to map user stack page for new process");
+      free_memory((uintptr_t *)user_stack_page);
+      free_memory((uintptr_t *)kernel_stack_page);
+      return (uint32_t)-1;
    }// if
    struct trap_frame *frame = (struct trap_frame *)(kernel_stack - sizeof(struct trap_frame));
    memset(frame, 0, sizeof(struct trap_frame));

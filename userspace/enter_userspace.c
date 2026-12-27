@@ -139,8 +139,9 @@ void userspace_init() {
    }// if
    uintptr_t user_stack = user_stack_page + 4096;
    extern uintptr_t *root_directory;
-   if (root_directory) {
-      map_virtual_memory(root_directory, user_stack_page, user_stack_page, (PTE_RW | PTE_U));
+   if (root_directory && !map_virtual_memory(root_directory, user_stack_page, user_stack_page, (PTE_RW | PTE_U))) {
+      fatal("Failed to map initial user stack page");
+      return;
    }// if
 #if defined(__RISCV__) || defined(__riscv)
    uintptr_t kernel_trap_stack = kernel_trap_stack_page + 4096;
