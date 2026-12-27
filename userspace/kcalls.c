@@ -5,6 +5,7 @@
 #include "../include/memory.h"
 #include "../include/kernel.h"
 #include "../include/userspace.h"
+#include "../include/gid.h"
 
 #ifdef __USE_ANTARTICA__
 #include "../include/antartica.h"
@@ -12,6 +13,29 @@ extern long antartica_syscall_dispatch(struct trap_frame *frame);
 #endif
 
 #define IPC_SAFE_MSG_SIZE 64
+
+static bool check_kcall_permission(uint32_t gid, uint32_t kcall_num) {
+#ifdef __NO_STRICT_IPC__
+   (void)gid;
+   (void)kcall_num;
+   return true;
+#else
+   switch (kcall_num) {
+      case KCALL_YIELD:
+      case KCALL_GET_PID_BY_GID:
+      case KCALL_IPC_SEND:
+      case KCALL_IPC_RECV:
+      case KCALL_IPC_CALL:
+         return true;
+      case PKCALL_MAP_DEVICE:
+         return (gid == SCREEN_GID || gid == KEYBOARD_GID ||
+                 gid == VIRTIO_GID || gid == NETWORK_GID ||
+                 gid == GPU_GID || gid == HW_GID);
+      default:
+         return false;
+   }// switch
+#endif
+}// check_kcall_permission
 
 static inline bool is_valid_user_buf(const void *ptr, size_t size) {
    if (__builtin_expect(!ptr || size == 0, 0)) {
@@ -42,6 +66,14 @@ void kcall_analyze(struct trap_frame *frame) {
    }// if
 #endif
    uint32_t kcall_num = (uint32_t)frame->a7;
+   if (current_pid != -1) {
+      struct process *p = get_process_by_pid_fast((uint32_t)current_pid);
+      if (!p || !check_kcall_permission(p->gid, kcall_num)) {
+         errorn("kcall denied for caller gid");
+         frame->a0 = (uint32_t)-1;
+         return;
+      }// if
+   }// if
    if (kcall_num == KCALL_IPC_CALL) {
       if (current_pid != -1 && !check_gid_permission((uint32_t)current_pid, frame->a0)) {
          errorn("gid not compatible, permission denied");
@@ -310,6 +342,13 @@ uint32_t user_get_pid_by_gid(uint32_t gid) {
 #endif
 
 uintptr_t x86_kcall_handler(uintptr_t nr, uintptr_t a0, uintptr_t a1, uintptr_t a2) {
+   if (current_pid != -1) {
+      struct process *p = get_process_by_pid_fast((uint32_t)current_pid);
+      if (!p || !check_kcall_permission(p->gid, (uint32_t)nr)) {
+         errorn("kcall denied for caller gid");
+         return (uintptr_t)-1;
+      }// if
+   }// if
    switch (nr) {
       case KCALL_IPC_CALL:
          if (current_pid != -1 && !check_gid_permission((uint32_t)current_pid, (uint32_t)a0)) {

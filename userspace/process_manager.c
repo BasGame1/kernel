@@ -50,22 +50,38 @@ bool check_gid_permission(uint32_t sender_pid, uint32_t receiver_pid) {
 #ifndef LINUX_MODULE_GID
    #define LINUX_MODULE_GID 16
 #endif
+#ifdef __NO_STRICT_IPC__
    if (receiver->gid == sender->gid || receiver->gid == SYSTEM_GID || sender->gid == SYSTEM_GID) {
       return true;
-   } else if ((receiver->gid == VIRTIO_GID && sender->gid == FS_GID) ||
-         (receiver->gid == FS_GID && sender->gid == UPDATE_PROCESS_GID) ||
-         (sender->gid == FS_GID && receiver->gid == UPDATE_PROCESS_GID) ||
-         ((sender->gid == ANTARTICA_GID || sender->gid == LINUX_MODULE_GID) &&
-          (receiver->gid == FS_GID || receiver->gid == SCREEN_GID ||
-           receiver->gid == KEYBOARD_GID || receiver->gid == PRINT_GID)) ||
-         ((receiver->gid == ANTARTICA_GID || receiver->gid == LINUX_MODULE_GID) &&
-          (sender->gid == FS_GID || sender->gid == SCREEN_GID ||
-           sender->gid == KEYBOARD_GID || sender->gid == PRINT_GID))) {
-      return true;
-   } else {
-      errorn("Receiver and sender communication blocked due to different gid");
-      return false;
    }// if
+#endif
+   if (receiver->gid == sender->gid) {
+      return true;
+   }// if
+   /* Strict directed IPC allowlist between services */
+   if ((sender->gid == SYSTEM_GID &&
+        (receiver->gid == PRINT_GID || receiver->gid == SCREEN_GID ||
+         receiver->gid == KEYBOARD_GID || receiver->gid == FS_GID ||
+         receiver->gid == UPDATE_PROCESS_GID || receiver->gid == VIRTIO_GID)) ||
+       (receiver->gid == SYSTEM_GID &&
+        (sender->gid == PRINT_GID || sender->gid == SCREEN_GID ||
+         sender->gid == KEYBOARD_GID || sender->gid == FS_GID ||
+         sender->gid == UPDATE_PROCESS_GID)) ||
+       (sender->gid == PRINT_GID && receiver->gid == SCREEN_GID) ||
+       (sender->gid == SCREEN_GID && receiver->gid == PRINT_GID) ||
+       (sender->gid == FS_GID && receiver->gid == VIRTIO_GID) ||
+       (sender->gid == VIRTIO_GID && receiver->gid == FS_GID) ||
+       (sender->gid == UPDATE_PROCESS_GID && receiver->gid == FS_GID) ||
+       (sender->gid == FS_GID && receiver->gid == UPDATE_PROCESS_GID) ||
+       ((sender->gid == ANTARTICA_GID || sender->gid == LINUX_MODULE_GID) &&
+        (receiver->gid == FS_GID || receiver->gid == SCREEN_GID ||
+         receiver->gid == KEYBOARD_GID || receiver->gid == PRINT_GID)) ||
+       ((receiver->gid == ANTARTICA_GID || receiver->gid == LINUX_MODULE_GID) &&
+        (sender->gid == FS_GID || sender->gid == SCREEN_GID ||
+         sender->gid == KEYBOARD_GID || sender->gid == PRINT_GID))) {
+      return true;
+   }// if
+   errorn("Receiver and sender communication blocked by strict IPC matrix");
    return false;
 }// check_gid_permission
 
