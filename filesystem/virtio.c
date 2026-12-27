@@ -120,33 +120,32 @@ uint32_t probe_mmio(void) {
    uint32_t i;
    bool is_block = false;
 
-   for (i = START_HARDWARE_ADDRESS; i < END_HARDWARE_ADDRESS; i += 0x1000) {
+   for (i = START_HARDWARE_ADDRESS; i < END_HARDWARE_ADDRESS; ) {
       volatile uint32_t *magicvalue = (volatile uint32_t *)(uintptr_t)(i + VIRTIO_MAGIC_VALUE);
       volatile uint32_t *deviceid = (volatile uint32_t *)(uintptr_t)(i + VIRTIO_DEVICE_ID);
       volatile uint32_t *version = (volatile uint32_t *)(uintptr_t)(i + VIRTIO_VERSION);
 
-      if (*magicvalue != VIRTIO_MAGIC_EQUAL_TO) {
-         continue;
+      if (*magicvalue == VIRTIO_MAGIC_EQUAL_TO) {
+         if (*version != 2) {
+            info("VirtIO at address ");
+            print_hex(i);
+            printn(" is legacy (v1), requiring modern (v2)");
+         } else if (*deviceid == 1) {
+            info("Address: ");
+            print_hex(i);
+            printn(" is network device");
+         } else if (*deviceid == 2) {
+            info("Address: ");
+            print_hex(i);
+            printn(" is block device");
+            is_block = true;
+            break;
+         }// if
       }// if
-
-      if (*version != 2) {
-         info("VirtIO at address ");
-         print_hex(i);
-         printn(" is legacy (v1), requiring modern (v2)");
-         continue;
-      }// if
-
-      if (*deviceid == 1) {
-         info("Address: ");
-         print_hex(i);
-         printn(" is network device");
-      } else if (*deviceid == 2) {
-         info("Address: ");
-         print_hex(i);
-         printn(" is block device");
-         is_block = true;
+      if (i > UINT32_MAX - 0x1000) {
          break;
       }// if
+      i += 0x1000;
    }// for
 
    return is_block ? i : 0;

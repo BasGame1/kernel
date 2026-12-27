@@ -83,7 +83,7 @@ static int ext2_get_group_desc(uint32_t group, struct ext2_group_desc *desc) {
    }// if
    uint32_t blk_offset = (group * desc_size) / ext2_block_size;
    uint32_t byte_offset = (group * desc_size) % ext2_block_size;
-   if (byte_offset + desc_size > ext2_block_size) {
+   if (byte_offset + desc_size > ext2_block_size || bgd_block >= ext2_blocks_count || blk_offset >= ext2_blocks_count - bgd_block) {
       return -1;
    }// if
 
@@ -106,7 +106,7 @@ static int ext2_put_group_desc(uint32_t group, const struct ext2_group_desc *des
    }// if
    uint32_t blk_offset = (group * desc_size) / ext2_block_size;
    uint32_t byte_offset = (group * desc_size) % ext2_block_size;
-   if (byte_offset + desc_size > ext2_block_size) {
+   if (byte_offset + desc_size > ext2_block_size || bgd_block >= ext2_blocks_count || blk_offset >= ext2_blocks_count - bgd_block) {
       return -1;
    }// if
 
@@ -196,7 +196,11 @@ uint32_t ext2_read_inode(uint32_t inode_no, struct ext2_inode *out) {
    if (ext2_inode_size == 0 || index > 0xFFFFFFFF / ext2_inode_size) {
       return 1;
    }// if
-   uint32_t inode_block = bgd.bg_inode_table + (index * ext2_inode_size) / ext2_block_size;
+   uint32_t blk_delta = (index * ext2_inode_size) / ext2_block_size;
+   if (blk_delta >= ext2_blocks_count - bgd.bg_inode_table) {
+      return 1;
+   }// if
+   uint32_t inode_block = bgd.bg_inode_table + blk_delta;
    uint32_t byte_offset = (index * ext2_inode_size) % ext2_block_size;
 
    if (byte_offset + sizeof(struct ext2_inode) > ext2_block_size) {
@@ -230,7 +234,11 @@ uint32_t ext2_write_inode(uint32_t inode_no, const struct ext2_inode *in) {
    if (ext2_inode_size == 0 || index > 0xFFFFFFFF / ext2_inode_size) {
       return 1;
    }// if
-   uint32_t inode_block = bgd.bg_inode_table + (index * ext2_inode_size) / ext2_block_size;
+   uint32_t blk_delta = (index * ext2_inode_size) / ext2_block_size;
+   if (blk_delta >= ext2_blocks_count - bgd.bg_inode_table) {
+      return 1;
+   }// if
+   uint32_t inode_block = bgd.bg_inode_table + blk_delta;
    uint32_t byte_offset = (index * ext2_inode_size) % ext2_block_size;
 
    if (byte_offset + sizeof(struct ext2_inode) > ext2_block_size) {
@@ -311,7 +319,7 @@ uint32_t ext2_lookup(uint32_t dir_inode_no, const char *name) {
    }// if
 
    static uint8_t dir_buffer[4096];
-   uint32_t total_blocks = (dir_inode.inode_size + ext2_block_size - 1) / ext2_block_size;
+   uint32_t total_blocks = (dir_inode.inode_size / ext2_block_size) + ((dir_inode.inode_size % ext2_block_size) ? 1 : 0);
    if (dir_inode.inode_size == 0 || total_blocks > 65536) {
       total_blocks = (dir_inode.inode_size == 0) ? 0 : 65536;
    }// if
@@ -387,7 +395,7 @@ int ext2_iterate_dir(const char *path, ext2_dir_cb callback) {
       return -1;
    }// if
    static uint8_t dir_buffer[4096];
-   uint32_t total_blocks = (dir_inode.inode_size + ext2_block_size - 1) / ext2_block_size;
+   uint32_t total_blocks = (dir_inode.inode_size / ext2_block_size) + ((dir_inode.inode_size % ext2_block_size) ? 1 : 0);
    if (dir_inode.inode_size == 0 || total_blocks > 65536) {
       total_blocks = (dir_inode.inode_size == 0) ? 0 : 65536;
    }// if
@@ -596,10 +604,11 @@ static uint32_t ext2_alloc_block(void) {
                   break;
                }// if
                if ((bmap[byte] & (1 << bit)) == 0) {
-                  uint32_t new_blk = g * ext2_blocks_per_group + rel_bit + ext2_first_data_block;
-                  if (new_blk >= ext2_blocks_count) {
+                  uint64_t new_blk64 = (uint64_t)g * (uint64_t)ext2_blocks_per_group + (uint64_t)rel_bit + (uint64_t)ext2_first_data_block;
+                  if (new_blk64 >= (uint64_t)ext2_blocks_count) {
                      break;
                   }// if
+                  uint32_t new_blk = (uint32_t)new_blk64;
                   bmap[byte] |= (1 << bit);
                   if (ext2_write_block_safe(bgd.bg_block_bitmap, bmap) != 0) {
                      return 0;
@@ -644,10 +653,11 @@ static uint32_t ext2_alloc_inode(void) {
                if (rel_bit >= ext2_inodes_per_group) {
                   break;
                }// if
-               uint32_t new_inode = g * ext2_inodes_per_group + rel_bit + 1;
-               if (new_inode > ext2_inodes_count) {
+               uint64_t new_inode64 = (uint64_t)g * (uint64_t)ext2_inodes_per_group + (uint64_t)rel_bit + 1ULL;
+               if (new_inode64 > (uint64_t)ext2_inodes_count) {
                   break;
                }// if
+               uint32_t new_inode = (uint32_t)new_inode64;
                if (new_inode < ext2_first_ino) {
                   continue;
                }// if
@@ -677,7 +687,7 @@ static int ext2_add_dir_entry(struct ext2_inode *parent_inode, uint32_t parent_i
       return -1;
    }// if
    uint32_t needed_len = ((8 + name_len + 3) / 4) * 4;
-   uint32_t total_dir_blocks = (parent_inode->inode_size + ext2_block_size - 1) / ext2_block_size;
+   uint32_t total_dir_blocks = (parent_inode->inode_size / ext2_block_size) + ((parent_inode->inode_size % ext2_block_size) ? 1 : 0);
    if (total_dir_blocks == 0) {
       total_dir_blocks = 1;
    }// if
@@ -950,7 +960,7 @@ static bool ext2_is_dir_empty(const struct ext2_inode *dir) {
    if (dir == NULL || (dir->inode_mode & 0xF000) != 0x4000) {
       return false;
    }// if
-   uint32_t total_blocks = (dir->inode_size + ext2_block_size - 1) / ext2_block_size;
+   uint32_t total_blocks = (dir->inode_size / ext2_block_size) + ((dir->inode_size % ext2_block_size) ? 1 : 0);
    if (total_blocks > 12) {
       total_blocks = 12;
    }// if
@@ -1011,7 +1021,7 @@ int ext2_remove(const char *path) {
    uint32_t prev_offset = 0;
    bool has_prev = false;
    bool entry_found = false;
-   uint32_t total_dir_blocks = (dir_inode.inode_size + ext2_block_size - 1) / ext2_block_size;
+   uint32_t total_dir_blocks = (dir_inode.inode_size / ext2_block_size) + ((dir_inode.inode_size % ext2_block_size) ? 1 : 0);
    if (dir_inode.inode_size == 0 || total_dir_blocks > 65536) {
       total_dir_blocks = (dir_inode.inode_size == 0) ? 0 : 65536;
    }// if
@@ -1267,7 +1277,9 @@ int ext2_write(const char *path, const void *buffer, uint32_t count, uint32_t of
          break;
       }// if
       if (to_copy < ext2_block_size) {
-         ext2_read_block_safe(physical_blk, blk_buf);
+         if (ext2_read_block_safe(physical_blk, blk_buf) != 0) {
+            break;
+         }// if
       }// if
       memcpy(blk_buf + blk_off, (const uint8_t *)buffer + bytes_written, to_copy);
       if (ext2_write_block_safe(physical_blk, blk_buf) != 0) {
@@ -1321,9 +1333,9 @@ int ext2_virtio_transfer(uint32_t sector, void *buffer, bool is_write) {
          return -1;
       }// if
       if (!is_write) {
-         memcpy(buffer, (const void *)(ext2_ramdisk_base + offset), 512);
+         memcpy(buffer, (const void *)(ext2_ramdisk_base + (uintptr_t)offset), 512);
       } else {
-         memcpy((void *)(ext2_ramdisk_base + offset), buffer, 512);
+         memcpy((void *)(ext2_ramdisk_base + (uintptr_t)offset), buffer, 512);
       }// else
       return 0;
    }// if

@@ -37,7 +37,7 @@ static inline bool ntar_is_valid_ram_buffer(const void *buffer) {
    if (addr < START_MEMORY || addr > (UINTPTR_MAX - NTAR_SECTOR_SIZE) || (addr + NTAR_SECTOR_SIZE) > END_MEMORY) {
       return false;
    }// if
-   if (addr >= START_HARDWARE_ADDRESS && addr < END_HARDWARE_ADDRESS) {
+   if (addr < END_HARDWARE_ADDRESS && (addr + NTAR_SECTOR_SIZE) > START_HARDWARE_ADDRESS) {
       return false;
    }// if
    return true;
