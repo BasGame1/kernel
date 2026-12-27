@@ -1537,6 +1537,9 @@ long sys_getdents64(long fd, long dirent, long count, long a3, long a4, long a5)
       uint32_t next_offset = offset + buf_pos + entry->rec_len;
       if (entry->inode != 0) {
          uint16_t name_len = entry->name_len;
+         if (8 + name_len > entry->rec_len || buf_pos + 8 + name_len > (uint32_t)rd) {
+            break;
+         }// if
          uint16_t reclen = (uint16_t)((19 + name_len + 1 + 7) & ~7);
          if (written + reclen > (uint32_t)count) {
             break;
