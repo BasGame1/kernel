@@ -29,3 +29,6 @@ hypervisor/
 config/archlinux-x86_64
 new*
 kvm/
+kernel-arm
+kernel-riscv
+kernel-x86
