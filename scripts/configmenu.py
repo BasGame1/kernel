@@ -3,9 +3,67 @@
 
 import os
 import sys
+import termios
+import tty
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def display_path(path):
+    try:
+        return str(path.resolve().relative_to(ROOT))
+    except ValueError:
+        return str(path)
+
+
+def read_key():
+    if not sys.stdin.isatty():
+        ch = sys.stdin.read(1)
+        return ch
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    try:
+        tty.setraw(fd)
+        ch = sys.stdin.read(1)
+        if ch == "\x03":
+            raise KeyboardInterrupt
+        return ch
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
+
+def read_menu_cmd(max_num):
+    if not sys.stdin.isatty():
+        return input().strip()
+    buf = ""
+    while True:
+        ch = read_key()
+        if not ch:
+            return "q"
+        if ch in ("\r", "\n"):
+            print()
+            return buf.strip()
+        if ch in ("\x7f", "\b"):
+            if buf:
+                buf = buf[:-1]
+                sys.stdout.write("\b \b")
+                sys.stdout.flush()
+            continue
+        if not buf and ch.isalpha():
+            print(ch)
+            return ch.lower()
+        if ch.isdigit():
+            buf += ch
+            sys.stdout.write(ch)
+            sys.stdout.flush()
+            val = int(buf)
+            # Auto-submit immediately if no larger valid number starts with this prefix
+            has_longer = any(str(n).startswith(buf) and n != val for n in range(1, max_num + 1))
+            if not has_longer:
+                print()
+                return buf
+            continue
 
 
 def clear_screen():
@@ -143,16 +201,27 @@ def screen_option_detail(label, entry, cfg_path, groups, kcfg_path, kcfg_entries
         print(f"  Description: {entry['description'] or '(none)'}")
         if entry["default"] is not None:
             print(f"  Default:     {entry['default']}")
-        print(f"  Save target: {cfg_path}")
-        print("\nCommands: t toggle active | v <new_value> set value | s save | b back")
+        print(f"  Save target: {display_path(cfg_path)}")
+        print("\nKeys: [t] toggle | [v] set value | [s] save | [b] back")
         try:
-            cmd = input("option> ").strip()
+            sys.stdout.write("option> ")
+            sys.stdout.flush()
+            cmd = read_menu_cmd(0)
         except (EOFError, KeyboardInterrupt):
             return
         if cmd in ("b", "back", "q", "quit"):
             return
         if cmd in ("t", "toggle"):
             entry["active"] = "0" if entry["active"] == "1" else "1"
+            continue
+        if cmd == "v":
+            try:
+                new_val = input("New value> ").strip()
+            except (EOFError, KeyboardInterrupt):
+                continue
+            if new_val:
+                entry["value"] = new_val
+                entry["active"] = "1" if new_val not in ("0", "none") else entry["active"]
             continue
         if cmd.startswith("v "):
             new_val = cmd[2:].strip()
@@ -170,14 +239,16 @@ def screen_group(label, kcfg_path, entries, cfg_path, groups):
     while True:
         clear_screen()
         print(f"=== Group: {label} ({kcfg_path.relative_to(ROOT)}) ===")
-        print(f"Target config: {cfg_path}\n")
+        print(f"Target config: {display_path(cfg_path)}\n")
         for idx, e in enumerate(entries, 1):
             state = "ON " if e["active"] == "1" else "OFF"
             val = "" if e["value"] in ("none", "") else f" = {e['value']}"
             print(f"  {idx:2d}. [{state}] {e['name']}{val}")
-        print("\nCommands: <num> open option | s save | b back")
+        print("\nKeys: <num> open option | [s] save | [b] back")
         try:
-            cmd = input("group> ").strip()
+            sys.stdout.write("group> ")
+            sys.stdout.flush()
+            cmd = read_menu_cmd(len(entries))
         except (EOFError, KeyboardInterrupt):
             return
         if cmd in ("b", "back", "q", "quit"):
@@ -202,7 +273,7 @@ def main():
         apply_overrides(groups, overrides)
 
     if "--list" in sys.argv:
-        print(f"Target config: {cfg_path} (loaded {len(overrides)} overrides)")
+        print(f"Target config: {display_path(cfg_path)} (loaded {len(overrides)} overrides)")
         for label, path, entries in groups:
             active_n = sum(1 for e in entries if e["active"] == "1")
             print(f"{label} ({path.relative_to(ROOT)}): {active_n}/{len(entries)} active")
@@ -211,13 +282,15 @@ def main():
     while True:
         clear_screen()
         print("=== Lyncex Kernel Config Menu ===")
-        print(f"Target config: {cfg_path} (loaded {len(overrides)} overrides)\n")
+        print(f"Target config: {display_path(cfg_path)} (loaded {len(overrides)} overrides)\n")
         for idx, (label, path, entries) in enumerate(groups, 1):
             active_n = sum(1 for e in entries if e["active"] == "1")
             print(f"  {idx}. {label:<14} ({active_n}/{len(entries)} active)  {path.relative_to(ROOT)}")
-        print("\nCommands: <num> open group | s save all | q quit")
+        print("\nKeys: <num> open group | [s] save all | [q] quit")
         try:
-            cmd = input("groups> ").strip()
+            sys.stdout.write("groups> ")
+            sys.stdout.flush()
+            cmd = read_menu_cmd(len(groups))
         except (EOFError, KeyboardInterrupt):
             print()
             break
