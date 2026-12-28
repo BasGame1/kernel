@@ -18,6 +18,8 @@ patrol = []
 neo_partition = []
 enforce_ro_neo = []
 tpm = []
+neo_hw_isolation = []
+external_trust_engine = []
 
 [profile.dev]
 panic = "abort"
