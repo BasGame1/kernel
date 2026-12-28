@@ -121,7 +121,7 @@ long read(int fd, void *buf, size_t count) {
 
 void *sbrk(ptrdiff_t incr) {
    if (incr < 0) {
-      size_t dec = (size_t)(-incr);
+      size_t dec = (size_t)0 - (size_t)incr;
       if (dec > libc_heap_pos) {
          return (void *)-1;
       }// if
@@ -145,7 +145,7 @@ void *malloc(size_t size) {
       return NULL;
    }// if
    /* Align to 8 bytes */
-   size_t aligned = (size + 7U) & ~7U;
+   size_t aligned = (size + (size_t)7) & ~(size_t)7;
    if (aligned < size || aligned > LIBC_HEAP_SIZE - libc_heap_pos) {
       return NULL;
    }// if
