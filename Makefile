@@ -208,6 +208,9 @@ DISABLE_LOG_READER ?= 0
 DISABLE_NEO_LOGS ?= 0
 DISABLE_DEFAULT_FS_PATHS ?= 0
 USE_CUSTOM_FS_PATHS ?= 0
+EXP_USE_NETWORK ?= 0
+EXP_USE_TPM ?= 0
+EXP_USE_EFUSE_HW ?= 0
 # Partition security level: secure (default), normal, permissive
 PARTITION_LEVEL ?= secure
 # Bootloop max retries before saving reason and powering off
@@ -271,6 +274,16 @@ ifeq ($(DISABLE_DEFAULT_FS_PATHS),1)
 endif
 ifeq ($(USE_CUSTOM_FS_PATHS),1)
   CFLAGS += -D__USE_CUSTOM_FS_PATHS__
+endif
+ifeq ($(EXP_USE_NETWORK),1)
+  CFLAGS += -D__EXP_USE_NETWORK__
+endif
+ifeq ($(EXP_USE_TPM),1)
+  CFLAGS += -D__EXP_USE_TPM__
+  NEO_FEATURES += tpm
+endif
+ifeq ($(EXP_USE_EFUSE_HW),1)
+  CFLAGS += -D__EXP_USE_EFUSE_HW__
 endif
 CFLAGS += -D__MAX_BOOTLOOPS__=$(MAX_BOOTLOOPS)
 ifeq ($(PARTITION_LEVEL),permissive)
