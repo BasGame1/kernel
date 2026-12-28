@@ -36,3 +36,4 @@ kernel-x86
 root.dirs
 config/neo.struc
 docs/BENCH*
+config/custom-kcfg
