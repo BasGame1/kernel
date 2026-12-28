@@ -76,10 +76,27 @@ inspect_file() {
     local lines_file
     lines_file=$(wc -l < "$CONFIG_FILE")
 
+    local in_block=0
     while IFS= read -r part || [ -n "$part" ]; do
         echo "Reading file [$i / $lines_file]"
 
-        if [[ -z "${part// }" ]] || [[ "$part" =~ ^[[:space:]]*# ]]; then
+        if [ "$in_block" -eq 1 ]; then
+            if [[ "$part" == *"*/"* ]]; then
+                in_block=0
+            fi
+            ((i++))
+            continue
+        fi
+
+        if [[ "$part" =~ ^[[:space:]]*/\* ]]; then
+            if [[ "$part" != *"*/"* ]]; then
+                in_block=1
+            fi
+            ((i++))
+            continue
+        fi
+
+        if [[ -z "${part// }" ]] || [[ "$part" =~ ^[[:space:]]*# ]] || [[ "$part" =~ ^[[:space:]]*// ]]; then
             ((i++))
             continue
         fi
