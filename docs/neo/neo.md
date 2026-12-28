@@ -67,7 +67,24 @@ Once the system is running, Neo executes a patrol loop:
 ### Hardware-Isolated Neo (`config/neo.struc`) & External Trust Engine
 - Pass `USE_NEO_HW_ISOLATION=1` (and optional `NEO_STRUC_FILE=config/neo.struc`) to configure Neo on a separate isolated chip (`NEO_ARCH` independent from main `ARCH`, plus `ADR`, `LITTLE_K`, `MEM_SIZE`, `OWN_SSD`, `PARTITION_OWN_SSD`, `DECRYPT_AT_CHANGE`, `NO_ENCRYPTION`, `ALLOW_UPDATES`, `BUILD_ALONE`, `USE_ROM`).
 - The build warns if `NO_ENCRYPTION=1` or `ALLOW_UPDATES=0` is set in `neo.struc`.
-- Pass `USE_EXTERNAL_TRUST_ENGINE=1` to delegate trust operations to an existing hardware trust engine (e.g., ARM TrustZone).
+- Pass `USE_EXTERNAL_TRUST_ENGINE=1` to delegate trust operations to an existing hardware trust engine (e.g., ARM TrustZone) via the immutable `ext_trust_register()` dispatch table.
+
+### Partition Systems & Neo Section Layout
+- **Partition security levels** (`PARTITION_LEVEL`):
+  - `secure` (default): `/neo` is `RE` (write for update engine only); `/secure` is `R` (write for Neo only); `/boot` is `RE` (write for PID 0 / update engine).
+  - `normal`: Neo resides inside `/boot`; `/secure` is `RW` for privileged SIDs.
+  - `permissive`: `/secure` disabled; Neo resides in `/boot`; emits compile-time and boot-time warnings (testing only).
+- **Neo internal sections** (never RWX):
+  - **RO section**: hardcoded keys, salt, and `RO_KEYS_DIGEST` verified on every `trap_handler()` call (`security_panic()` on mismatch).
+  - **RX section**: Neo executable code only.
+  - **RW section**: transient working buffers (`PRIVATE_BUFFER`, HMAC blocks, key buffers), wiped via `zeroize()` after every call.
+- **Optional hardware backends** (Cargo features / `Makefile` flags):
+  - `efuses` (`USE_EFUSES=1`, `EXP_USE_EFUSE_HW=1`)
+  - `rpmb` (`USE_RPMB=1`)
+  - `tpm` (`EXP_USE_TPM=1`)
+  - `neo_partition` (`USE_NEO_PARTITION=1`), `enforce_ro_neo` (`ENFORCE_RO_NEO=1`)
+  - `neo_hw_isolation` (`USE_NEO_HW_ISOLATION=1`), `external_trust_engine` (`USE_EXTERNAL_TRUST_ENGINE=1`)
+  - `hw_caps` byte in `CMD_FUSE_READ` reports compiled hardware features (bit 0 = `efuses`, bit 1 = `rpmb`).
 
 ---
 
@@ -84,13 +101,13 @@ Once the system is running, Neo executes a patrol loop:
 | `7` | `GET_SSH_KEY` | None | `payload` | Returns active SSH key (requires authentication) |
 | `8` | `GET_HW_FINGERPRINT` | None | `hash` | Returns 32-byte SHA-256 hardware fingerprint |
 | `9` | `SECURE_MSG` | `payload` (`seq \|\| body`), `signature` | `hash` | Device-bound HMAC-SHA256 + anti-replay `MAIL_SEQ` |
-| `10` | `FUSE_BURN` | `payload` (8-byte LE mask) | `hash` | Burns OTP fuse bits (`0 -> 1`); bit 63 locks permanently |
+| `10` | `FUSE_BURN` | `payload` (8-byte LE mask) | `hash` | Auth required; burns OTP fuse bits (`0 -> 1`); bit 63 locks permanently |
 | `11` | `FUSE_READ` | None | `hash` | Reads fuses (0..7), rollback counter (8..15), `hw_caps` (16) |
 | `12` | `SEAL_DATA` | `payload` (plaintext) | `payload`, `hash` | Encrypt-then-MAC (`nonce \|\| ciphertext`, tag in `hash`) |
 | `13` | `UNSEAL_DATA` | `payload` (`nonce \|\| ct`), `hash` | `payload` | Verifies HMAC-SHA256 in constant time before decrypting |
-| `14` | `REGISTER_PATROL` | `payload` (`base`, `len` u64 LE) | `status` | Adds userspace/partition region to integrity patrol |
+| `14` | `REGISTER_PATROL` | `payload` (`base`, `len` u64 LE) | `status` | Auth required; adds userspace/partition region to integrity patrol |
 | `15` | `VERIFY_NAMEDKEY` | `payload` (`old_len \|\| old \|\| new`) | `status` | Checks >= 2 of 4 `'00'`-separated NamedKey fields match |
-| `16` | `SOS_UPDATE` | `payload` (`opt \|\| arg`) | `status` | Failsafe: `1`=replace key, `2`=rollback, `3`=disable, `4`=killswitch |
+| `16` | `SOS_UPDATE` | `payload` (`opt \|\| arg`) | `status` | Auth required; failsafe: `1`=replace key, `2`=rollback, `3`=disable, `4`=killswitch |
 
 ---
 
