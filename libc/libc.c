@@ -4,11 +4,12 @@
 #include "libc.h"
 
 /* Kcall numbers & GIDs (kept local so libc never links kernel headers) */
+#define LIBC_KCALL_YIELD          0
 #define LIBC_KCALL_IPC_SEND       1
 #define LIBC_KCALL_IPC_RECV       2
 #define LIBC_KCALL_IPC_CALL       3
-#define LIBC_KCALL_YIELD          4
-#define LIBC_KCALL_GET_PID_BY_GID 5
+#define LIBC_KCALL_GET_PID_BY_GID 4
+#define LIBC_KCALL_EXEC           5
 
 #define LIBC_GID_PRINT    0
 #define LIBC_GID_KEYBOARD 2
@@ -194,3 +195,10 @@ int fstat(int fd, void *st) {
 int isatty(int fd) {
    return (fd == 0 || fd == 1 || fd == 2) ? 1 : 0;
 }// isatty
+
+int exec(const char *path, char *const argv[]) {
+   if (!path || path[0] == '\0') {
+      return -1;
+   }// if
+   return (int)libc_kcall3(LIBC_KCALL_EXEC, (uintptr_t)path, (uintptr_t)argv, 0);
+}// exec

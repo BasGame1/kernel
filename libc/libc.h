@@ -18,5 +18,6 @@ int getpid(void);
 int kill(int pid, int sig);
 int fstat(int fd, void *st);
 int isatty(int fd);
+int exec(const char *path, char *const argv[]);
 
 #endif
