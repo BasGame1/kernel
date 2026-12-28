@@ -491,8 +491,17 @@ static bool is_protected_boot_path(const char *path) {
    if (!path) {
       return false;
    }// if
-   if (path[0] == '/' && path[1] == 'b' && path[2] == 'o' && path[3] == 'o' && path[4] == 't' &&
-       (path[5] == '/' || path[5] == '\0')) {
+   for (size_t i = 0; path[i] != '\0'; i++) {
+      if (path[i] == '.' && path[i + 1] == '.') {
+         return true;
+      }// if
+   }// for
+   size_t p = 0;
+   while (path[p] == '/' || (path[p] == '.' && path[p + 1] == '/')) {
+      p++;
+   }// while
+   if (path[p] == 'b' && path[p + 1] == 'o' && path[p + 2] == 'o' && path[p + 3] == 't' &&
+       (path[p + 4] == '/' || path[p + 4] == '\0')) {
       return true;
    }// if
    return false;
@@ -865,6 +874,9 @@ uint32_t ext2_create_file(const char *path) {
    if (!ext2_ready) {
       return -1;
    }// if
+   if (!caller_can_modify_boot(path)) {
+      return (uint32_t)-1;
+   }// if
    char parent_path[256];
    const char *filename = NULL;
    uint32_t name_len = 0;
@@ -912,6 +924,9 @@ uint32_t ext2_create_file(const char *path) {
 uint32_t ext2_mkdir(const char *path) {
    if (!ext2_ready) {
       return -1;
+   }// if
+   if (!caller_can_modify_boot(path)) {
+      return (uint32_t)-1;
    }// if
    char parent_path[256];
    const char *filename = NULL;
