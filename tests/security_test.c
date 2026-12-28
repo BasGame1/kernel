@@ -76,6 +76,24 @@ int main(void) {
    assert(entries[0].gid == 5);
    assert(entries[AUDIT_RING_SIZE - 1].gid == AUDIT_RING_SIZE + 4);
 
+   /* 6. CHERI capability monotonic narrowing & sealing */
+   struct cheri_cap root = cheri_cap_make(0x10000, 4096, CHERI_PERM_R | CHERI_PERM_W);
+   assert(cheri_cap_check(&root, 0, 4096, CHERI_PERM_R | CHERI_PERM_W) == true);
+   assert(cheri_cap_check(&root, 0, 4097, CHERI_PERM_R) == false);
+   assert(cheri_cap_check(&root, 0, 16, CHERI_PERM_X) == false);
+   struct cheri_cap sub;
+   assert(cheri_cap_derive(&root, 1024, 512, CHERI_PERM_R | CHERI_PERM_X, &sub) == true);
+   assert(sub.base == 0x10400 && sub.len == 512 && sub.perms == CHERI_PERM_R);
+   assert(cheri_cap_derive(&root, 4000, 200, CHERI_PERM_R, &sub) == false);
+   cheri_cap_seal(&sub);
+   assert(cheri_cap_check(&sub, 0, 1, CHERI_PERM_R) == false);
+
+   /* 7. External trust engine fail-closed when unregistered */
+   uint64_t r = 0;
+   assert(ext_trust_is_active() == false);
+   assert(ext_trust_get_random(&r) == -1);
+   assert(ext_trust_verify_sig((const uint8_t *)"a", 1, (const uint8_t *)"b", 1) == -1);
+
    printf("security_test: ALL TESTS PASSED\n");
    return 0;
 }
