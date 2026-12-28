@@ -114,3 +114,26 @@ During initial bootstrap (`assembly/boot.S`), Machine mode configures Physical M
 | `USE_BOOT_PROTECT` | `1` | `__NO_BOOT_PROTECT__` (when `0`) | Write-protect `/boot/*` outside update engine |
 | `USE_SSP` | `0` | `__USE_SSP__` | Enable `-fstack-protector-strong` & stack canary |
 | `USE_AUDIT` | `1` | `__USE_AUDIT__` | Enable 32-entry security audit ring buffer |
+| `USE_NAMED_KEYS` | `1` | `__USE_NAMED_KEYS__` | Enable 4-field `NamedKey` verification (`'00'` separator) |
+| `USE_SOS_MESSAGES` | `1` | `__USE_SOS_MESSAGES__` | Enable third-key SOS recovery packages |
+| `USE_NEO_PARTITION` | `1` | `__USE_NEO_PARTITION__` | Isolate Neo storage in `/neo` partition |
+| `ENFORCE_RO_NEO` | `1` | `__ENFORCE_RO_NEO__` | Verify Neo RO keys digest on every call |
+| `USE_KILLSWITCH` | `1` | `__USE_KILLSWITCH__` | Enable Neo key-destroy killswitch |
+| `ENFORCE_TRUSTED_ONLY` | `1` | `__ENFORCE_TRUSTED_ONLY__` | Require signed actions for trusted PID 0 |
+| `PARTITION_LEVEL` | `secure` | `__PARTITION_SECURE__` / `NORMAL` / `PERMISSIVE` | Partition access level (`permissive` warns at compile & boot) |
+| `MAX_BOOTLOOPS` | `5` | `__MAX_BOOTLOOPS__` | Bootloop retry threshold |
+| `DISABLE_LOG_READER` | `0` | `__DISABLE_LOG_READER__` | Disable `secure_log_reader()` |
+| `DISABLE_NEO_LOGS` | `0` | `__DISABLE_NEO_LOGS__` | Disable Neo log recording |
+| `DISABLE_DEFAULT_FS_PATHS` | `0` | `__DISABLE_DEFAULT_FS_PATHS__` | Skip default directory creation |
+| `USE_CUSTOM_FS_PATHS` | `0` | `__USE_CUSTOM_FS_PATHS__` | Read custom paths from `/boot/root.dirs` |
+| `QEMU` | `1` | `__QEMU__` | Set `QEMU=0` for real hardware builds |
+
+---
+
+## Partition Security Levels & Logging
+- **`secure`** (default): `/boot` RE (W for PID 0 / update engine), `/secure` R (W for Neo), `/data` RWE, `/ram` RWE, `/neo` RE (W for update engine).
+- **`normal`**: `/boot` RWE (privileged SIDs), `/secure` RW (privileged), `/data` RWE, `/ram` RWE.
+- **`permissive`**: `/boot` RWE (privileged), `/data` RWE, `/ram` RWE — emits compile-time and boot-time warnings; testing only.
+- **Structured Logging**: `warning()`, `log_other()`, and `secure_log_reader()` (filters by caller PID except PID 0 / UID 1000). Shell commands: `kernellog`, `userlog`, `showlogs`.
+- **SOS Recovery & `NamedKey`**: `scripts/c/create_special_update.c` builds recovery packages (`replace`, `rollback`, `disable`, `killswitch`) validated by Neo (`CMD_VERIFY_NAMEDKEY = 15`, `CMD_SOS_UPDATE = 16`).
+- **Decentralized FS & `root.dirs`**: `/private`, `/kernel`, `/hw`, `/mod`, `/sw`, `/etc`, `/ram`, `/antartica`, `/su`, `/bin`, `/proc`, `/sbin`, `/config`, `/res`, `/boot`, `/boot/logs`, `/data`, `/secure`, `/neo`. `parse_root_dirs()` supports `#`, `//`, and `/* */` comments.

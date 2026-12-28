@@ -84,6 +84,8 @@ Once the system is running, Neo executes a patrol loop:
 | `12` | `SEAL_DATA` | `payload` (plaintext) | `payload`, `hash` | Encrypt-then-MAC (`nonce \|\| ciphertext`, tag in `hash`) |
 | `13` | `UNSEAL_DATA` | `payload` (`nonce \|\| ct`), `hash` | `payload` | Verifies HMAC-SHA256 in constant time before decrypting |
 | `14` | `REGISTER_PATROL` | `payload` (`base`, `len` u64 LE) | `status` | Adds userspace/partition region to integrity patrol |
+| `15` | `VERIFY_NAMEDKEY` | `payload` (`old_len \|\| old \|\| new`) | `status` | Checks >= 2 of 4 `'00'`-separated NamedKey fields match |
+| `16` | `SOS_UPDATE` | `payload` (`opt \|\| arg`) | `status` | Failsafe: `1`=replace key, `2`=rollback, `3`=disable, `4`=killswitch |
 
 ---
 

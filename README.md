@@ -26,6 +26,10 @@ A lightweight kernel focused on security and compatibility
 - Debug builtin shell, for debugging at boot
 - Malware detection, via neo with a common malware hashes list
 - Modules, support for linux and own modules
+- KASLR, rolling-salt private function hashing (`NOTFOUND_MAGIC`), strict per-GID IPC/kcall/pkcall matrix
+- Hardware fingerprinting, device-bound HMAC-SHA256 anti-replay comms, software OTP fuses, Encrypt-then-MAC sealed partition
+- NamedKey SOS recovery updates (`scripts/c/create_special_update.c`), bootloop protection, SSP canary, monotonic `securelevel`, `pledge`, and audit ring
+- Three partition security levels (`secure`, `normal`, `permissive`) & structured loggers (`kernellog`, `userlog`, `showlogs`)
 
 
 ## Documentation
