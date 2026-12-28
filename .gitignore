@@ -33,3 +33,6 @@ kvm/
 kernel-arm
 kernel-riscv
 kernel-x86
+root.dirs
+config/neo.struc
+docs/BENCH*
