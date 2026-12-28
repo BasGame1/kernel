@@ -436,7 +436,14 @@ make_config:
 
 create_config: make_config
 
-CONFIG_OUT ?=
+ifneq ($(filter configmenu,$(MAKECMDGOALS)),)
+  CONFIGMENU_ARG := $(filter-out configmenu,$(MAKECMDGOALS))
+  ifneq ($(CONFIGMENU_ARG),)
+    $(foreach _arg,$(CONFIGMENU_ARG),$(eval $(_arg):;@:))
+  endif
+endif
+
+CONFIG_OUT ?= $(CONFIGMENU_ARG)
 configmenu:
 	@python3 scripts/configmenu.py $(CONFIG_OUT)
 noshell_dirs: $(OUT) $(CONFIG_H)
