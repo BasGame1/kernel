@@ -13,6 +13,8 @@ extern long antartica_syscall_dispatch(struct trap_frame *frame);
 #endif
 
 #define IPC_SAFE_MSG_SIZE 64
+#define EXEC_MAX_PATH_LEN 128
+#define EXEC_MAX_ELF_SIZE (256 * 1024)
 
 static bool check_kcall_permission(uint32_t gid, uint32_t kcall_num) {
 #ifdef __NO_STRICT_IPC__
@@ -52,6 +54,45 @@ static inline bool is_valid_user_buf(const void *ptr, size_t size) {
    }// if
    return true;
 }// is_valid_user_buf
+
+static uint32_t do_kcall_exec(const char *user_path) {
+   if (!is_valid_user_buf(user_path, EXEC_MAX_PATH_LEN)) {
+      return (uint32_t)-1;
+   }// if
+   char path_copy[EXEC_MAX_PATH_LEN];
+   size_t len = 0;
+   while (len < EXEC_MAX_PATH_LEN - 1 && user_path[len] != '\0') {
+      path_copy[len] = user_path[len];
+      len++;
+   }// while
+   if (len == 0 || user_path[len] != '\0') {
+      return (uint32_t)-1;
+   }// if
+   path_copy[len] = '\0';
+   for (size_t i = 0; i + 1 < len; i++) {
+      if (path_copy[i] == '.' && path_copy[i + 1] == '.') {
+         errorn("kcall_exec: path traversal denied");
+         return (uint32_t)-1;
+      }// if
+   }// for
+   static uint8_t exec_buf[EXEC_MAX_ELF_SIZE];
+   int rd = ext2_read(path_copy, exec_buf, sizeof(exec_buf), 0);
+   if (rd < 4) {
+      errorn("kcall_exec: failed to read ELF binary");
+      return (uint32_t)-1;
+   }// if
+   if (exec_buf[0] != 0x7F || exec_buf[1] != 'E' || exec_buf[2] != 'L' || exec_buf[3] != 'F') {
+      errorn("kcall_exec: invalid ELF magic");
+      return (uint32_t)-1;
+   }// if
+#ifdef __USE_ANTARTICA__
+   char *argv[2] = { path_copy, 0 };
+   return antartica_elf_exec(exec_buf, (size_t)rd, argv, 0);
+#else
+   errorn("kcall_exec: native ELF runner requires antartica");
+   return (uint32_t)-1;
+#endif
+}// do_kcall_exec
 
 void kcall_analyze(struct trap_frame *frame) {
    if (__builtin_expect(!frame, 0)) {
@@ -121,16 +162,9 @@ void kcall_analyze(struct trap_frame *frame) {
       case KCALL_GET_PID_BY_GID:
          frame->a0 = get_pid_by_gid(frame->a0);
          break;
-      case KCALL_EXEC: {
-         const char *path = (const char *)frame->a0;
-         if (!is_valid_user_buf(path, 1)) {
-            frame->a0 = (uint32_t)-1;
-            break;
-         }// if
-         errorn("kcall_exec: native ELF exec backend not mounted");
-         frame->a0 = (uint32_t)-1;
+      case KCALL_EXEC:
+         frame->a0 = do_kcall_exec((const char *)frame->a0);
          break;
-      }// case KCALL_EXEC
       default:
          errorn("Unknown kcall");
          frame->a0 = (uint32_t)-1;
@@ -380,11 +414,7 @@ uintptr_t x86_kcall_handler(uintptr_t nr, uintptr_t a0, uintptr_t a1, uintptr_t 
       case KCALL_GET_PID_BY_GID:
          return get_pid_by_gid((uint32_t)a0);
       case KCALL_EXEC:
-         if (!is_valid_user_buf((const void *)a0, 1)) {
-            return (uintptr_t)-1;
-         }// if
-         errorn("kcall_exec: native ELF exec backend not mounted");
-         return (uintptr_t)-1;
+         return (uintptr_t)do_kcall_exec((const char *)a0);
       case PKCALL_MAP_DEVICE: {
          if (current_pid == -1) {
             return (uintptr_t)-1;
