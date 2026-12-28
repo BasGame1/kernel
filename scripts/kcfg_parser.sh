@@ -4,8 +4,9 @@ ROOT_DIR="$(pwd)"
 KCFG_LIST=$(find . -iname "*.kcfg")
 TMP="$ROOT_DIR/kcfg_tmp"
 DUMP="$TMP/all_kcfg"
-OUTDIR="$ROOT_DIR/config/gen"
-OUT="$OUTDIR/custom"
+OUTDIR="$ROOT_DIR/config"
+OUT_NAME="${1:-custom-kcfg}"
+OUT="$OUTDIR/$OUT_NAME"
 
 declare -a dep
 
