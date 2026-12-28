@@ -31,8 +31,18 @@ All security subsystems can be enabled or disabled at build time via `make` vari
 
 ```bash
 make riscv USE_EFUSES=1 USE_RPMB=1 USE_SSP=1
+make riscv USE_CHERI=1 USE_NEO_HW_ISOLATION=1 NEO_STRUC_FILE=config/neo.struc USE_EXTERNAL_TRUST_ENGINE=1
+make riscv QEMU=0 PARTITION_LEVEL=secure
 make riscv USE_KASLR=0 USE_FUNC_HASH=0 USE_STRICT_IPC=0 USE_BOOT_PROTECT=0 USE_AUDIT=0
 ```
+
+### Independent `NEO_ARCH` for Isolated Hardware
+- In `config/neo.struc`, `NEO_ARCH` specifies the CPU architecture of the isolated Neo chip independently from the main kernel `ARCH` (falls back to `ARCH` if omitted).
+- Experimental flags (`EXP_USE_NETWORK`, `EXP_USE_TPM`, `EXP_USE_EFUSE_HW`) default to `0`.
+
+### Default Config Parameters
+All `config/default-*` profiles include:
+`USE_KASLR`, `USE_FUNC_HASH`, `USE_STRICT_IPC`, `USE_BOOT_PROTECT`, `USE_AUDIT`, `USE_SSP`, `USE_NAMED_KEYS`, `USE_SOS_MESSAGES`, `USE_NEO_PARTITION`, `ENFORCE_RO_NEO`, `USE_KILLSWITCH`, `ENFORCE_TRUSTED_ONLY`, `PARTITION_LEVEL`, `MAX_BOOTLOOPS`, `USE_CHERI`, `USE_NEO_HW_ISOLATION`, `USE_EXTERNAL_TRUST_ENGINE`, `EXP_USE_NETWORK`, `EXP_USE_TPM`, `EXP_USE_EFUSE_HW`.
 
 ---
 
