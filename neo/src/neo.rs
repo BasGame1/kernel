@@ -27,6 +27,7 @@ pub const STATUS_ERR_INVALID_CMD: u32 = 7;
 pub const STATUS_ERR_REPLAY: u32 = 8;
 pub const STATUS_ERR_FUSE_LOCKED: u32 = 9;
 pub const STATUS_ERR_PATROL_FULL: u32 = 10;
+pub const STATUS_ERR_UPDATES_DISABLED: u32 = 11;
 pub const STATUS_PANIC: u32 = 0xDEAD_DEAD;
 
 pub const CMD_GET_HW_FINGERPRINT: u32 = 8;
@@ -36,7 +37,15 @@ pub const CMD_FUSE_READ: u32 = 11;
 pub const CMD_SEAL_DATA: u32 = 12;
 pub const CMD_UNSEAL_DATA: u32 = 13;
 pub const CMD_REGISTER_PATROL: u32 = 14;
+pub const CMD_VERIFY_NAMEDKEY: u32 = 15;
+pub const CMD_SOS_UPDATE: u32 = 16;
 
+pub const SOS_OPT_REPLACE_KEY: u8 = 1;
+pub const SOS_OPT_ROLLBACK: u8 = 2;
+pub const SOS_OPT_DISABLE_UPDATES: u8 = 3;
+pub const SOS_OPT_KILLSWITCH: u8 = 4;
+
+const FUSE_DISABLE_UPDATES_BIT: u64 = 1u64 << 62;
 const FUSE_LOCK_BIT: u64 = 1u64 << 63;
 const MAX_PATROL_REGIONS: usize = 4;
 const SEAL_DOMAIN: &[u8] = b"LYNCEX-SEAL-V1";
@@ -83,7 +92,53 @@ static DRBG_SEEDED: AtomicBool = AtomicBool::new(false);
 static MAIL_SEQ: SyncCell<u64> = SyncCell::new(0);
 static FUSE_BITS: SyncCell<u64> = SyncCell::new(0);
 static FUSE_LOCKED: AtomicBool = AtomicBool::new(false);
+static UPDATES_DISABLED: AtomicBool = AtomicBool::new(false);
+static KEYS_DESTROYED: AtomicBool = AtomicBool::new(false);
+static RO_KEYS_DIGEST: SyncCell<[u8; HASH_LEN]> = SyncCell::new([0u8; HASH_LEN]);
+static RO_KEYS_INITIALIZED: AtomicBool = AtomicBool::new(false);
+static ACTIVE_UPDATE_KEY: SyncCell<[u8; HASH_LEN]> = SyncCell::new([0u8; HASH_LEN]);
+static ACTIVE_UPDATE_KEY_SET: AtomicBool = AtomicBool::new(false);
 static ROLLBACK_COUNTER: SyncCell<u64> = SyncCell::new(0);
+
+fn compute_ro_keys_digest() -> [u8; HASH_LEN] {
+    let mut h = Sha256::new();
+    h.update(b"LYNCEX-RO-KEYS-V1");
+    h.update(KERNEL_UPDATE_KEY);
+    h.update(SEED);
+    h.update(CREATOR_KEY);
+    h.finalize()
+}// compute_ro_keys_digest
+
+fn verify_ro_keys_integrity() -> bool {
+    if !RO_KEYS_INITIALIZED.load(Ordering::Acquire) {
+        return true;
+    }
+    let current = compute_ro_keys_digest();
+    let expected = unsafe { &*RO_KEYS_DIGEST.get() };
+    constant_time_eq(&current, expected)
+}// verify_ro_keys_integrity
+
+/// Split NamedKey bytes on literal separator b"00" into up to 4 fields
+fn split_named_key<'a>(buf: &'a [u8], out: &mut [&'a [u8]; 4]) -> usize {
+    let mut count = 0usize;
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i + 1 < buf.len() && count < 3 {
+        if buf[i] == b'0' && buf[i + 1] == b'0' {
+            out[count] = &buf[start..i];
+            count += 1;
+            i += 2;
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    if count < 4 {
+        out[count] = &buf[start..];
+        count += 1;
+    }
+    count
+}// split_named_key
 
 #[derive(Copy, Clone)]
 struct PatrolRegion {
@@ -640,6 +695,9 @@ pub fn trap_handler(mail_ptr: *mut Mail) {
     if mail_ptr.is_null() {
         return;
     }
+    if !verify_ro_keys_integrity() {
+        security_panic(mail_ptr);
+    }
     let req = unsafe { core::ptr::read_volatile(core::ptr::addr_of!((*mail_ptr).request)) };
     let payload_len = unsafe { core::ptr::read_volatile(core::ptr::addr_of!((*mail_ptr).payload_len)) } as usize;
     if payload_len > MAX_PAYLOAD_SIZE {
@@ -977,6 +1035,91 @@ pub fn trap_handler(mail_ptr: *mut Mail) {
                 }
             }
         }// register userspace or partition region for continuous integrity patrol
+        CMD_VERIFY_NAMEDKEY => {
+            /* payload: old_named_key_len(u16 LE) || old_named_key || new_named_key */
+            if safe_slice.len() < 4 {
+                status = STATUS_ERR_INVALID_CMD;
+            } else {
+                let old_len = u16::from_le_bytes([safe_slice[0], safe_slice[1]]) as usize;
+                if 2 + old_len >= safe_slice.len() {
+                    status = STATUS_ERR_INVALID_CMD;
+                } else {
+                    let old_buf = &safe_slice[2..2 + old_len];
+                    let new_buf = &safe_slice[2 + old_len..];
+                    let mut old_fields: [&[u8]; 4] = [&[]; 4];
+                    let mut new_fields: [&[u8]; 4] = [&[]; 4];
+                    let oc = split_named_key(old_buf, &mut old_fields);
+                    let nc = split_named_key(new_buf, &mut new_fields);
+                    let mut matches = 0u32;
+                    let limit = core::cmp::min(oc, nc);
+                    for i in 0..limit {
+                        if !old_fields[i].is_empty() && constant_time_eq(old_fields[i], new_fields[i]) {
+                            matches += 1;
+                        }
+                    }
+                    if matches >= 2 {
+                        status = STATUS_SUCCESS;
+                    } else {
+                        status = STATUS_ERR_AUTH_FAILED;
+                    }
+                }
+            }
+        }// verify at least 2 of 4 NamedKey fields match
+        CMD_SOS_UPDATE => {
+            if safe_slice.is_empty() {
+                status = STATUS_ERR_INVALID_CMD;
+            } else {
+                let opt = safe_slice[0];
+                match opt {
+                    SOS_OPT_REPLACE_KEY => {
+                        if UPDATES_DISABLED.load(Ordering::Acquire) {
+                            status = STATUS_ERR_UPDATES_DISABLED;
+                        } else if safe_slice.len() < 1 + HASH_LEN {
+                            status = STATUS_ERR_INVALID_CMD;
+                        } else {
+                            unsafe {
+                                let k = &mut *ACTIVE_UPDATE_KEY.get();
+                                zeroize(k);
+                                k.copy_from_slice(&safe_slice[1..1 + HASH_LEN]);
+                            }
+                            ACTIVE_UPDATE_KEY_SET.store(true, Ordering::Release);
+                            KEYS_DESTROYED.store(false, Ordering::Release);
+                            status = STATUS_SUCCESS;
+                        }
+                    }
+                    SOS_OPT_ROLLBACK => {
+                        let rb = unsafe { &mut *ROLLBACK_COUNTER.get() };
+                        *rb = rb.saturating_add(1);
+                        status = STATUS_SUCCESS;
+                    }
+                    SOS_OPT_DISABLE_UPDATES => {
+                        UPDATES_DISABLED.store(true, Ordering::Release);
+                        let fuses = unsafe { &mut *FUSE_BITS.get() };
+                        *fuses |= FUSE_DISABLE_UPDATES_BIT;
+                        status = STATUS_SUCCESS;
+                    }
+                    SOS_OPT_KILLSWITCH => {
+                        /* Destroy all active keys in RAM and reseed DRBG */
+                        UPDATES_DISABLED.store(true, Ordering::Release);
+                        KEYS_DESTROYED.store(true, Ordering::Release);
+                        ACTIVE_UPDATE_KEY_SET.store(false, Ordering::Release);
+                        IS_AUTHENTICATED.store(false, Ordering::Release);
+                        SSH_KEY_ACTIVE.store(false, Ordering::Release);
+                        unsafe {
+                            zeroize(&mut *ACTIVE_UPDATE_KEY.get());
+                            zeroize(&mut *ACTIVE_SSH_KEY.get());
+                            zeroize(&mut *DRBG_STATE.get());
+                        }
+                        DRBG_SEEDED.store(false, Ordering::Release);
+                        let _ = get_random_number();
+                        status = STATUS_SUCCESS;
+                    }
+                    _ => {
+                        status = STATUS_ERR_INVALID_CMD;
+                    }
+                }
+            }
+        }// SOS failsafe update commands
         _ => {
             status = STATUS_ERR_INVALID_CMD;
         }
@@ -1012,6 +1155,10 @@ pub extern "C" fn boot_neo(mailbox_addr: usize, kernel_base: usize, kernel_len: 
     if !constant_time_eq(&current_kernel_hash, exp_hash) {
         security_panic(mail_ptr);
     }
+    unsafe {
+        *RO_KEYS_DIGEST.get() = compute_ro_keys_digest();
+    }
+    RO_KEYS_INITIALIZED.store(true, Ordering::Release);
     parse_malware_list();
     let mut patrol_counter = 0u32;
     const PATROL_LIMIT: u32 = 25_000;

@@ -124,37 +124,44 @@ ANTARTICA_DIR =
 CFLAGS_ANTARTICA =
 endif
 
+# Hardware vs QEMU flag: pass QEMU=0 for real hardware builds
+QEMU ?= 1
+QEMU_FLAG :=
+ifeq ($(QEMU),1)
+  QEMU_FLAG := -D__QEMU__
+endif
+
 ifeq ($(REQ_ARCH),x86)
   DEF_CC = gcc -m32
-  DEF_CFLAGS = -fcommon -Wall -Wextra -ffreestanding -nostdlib -m32 -fno-stack-protector -no-pie -D__X86__ -D__32BIT__ -D__QEMU__ $(CFLAGS_ANTARTICA)
+  DEF_CFLAGS = -fcommon -Wall -Wextra -ffreestanding -nostdlib -m32 -fno-stack-protector -no-pie -D__X86__ -D__32BIT__ $(QEMU_FLAG) $(CFLAGS_ANTARTICA)
   DEF_RUST_TARGET = i686-unknown-linux-gnu
   LD_ARCH = i386
   LD_ENTRY = _start_x86
   LD_BASE = 0x00100000
 else ifeq ($(REQ_ARCH),x86_64)
   DEF_CC = gcc
-  DEF_CFLAGS = -fcommon -Wall -Wextra -ffreestanding -nostdlib -m64 -fno-stack-protector -no-pie -D__X86__ -D__64BIT__ -D__QEMU__ $(CFLAGS_ANTARTICA)
+  DEF_CFLAGS = -fcommon -Wall -Wextra -ffreestanding -nostdlib -m64 -fno-stack-protector -no-pie -D__X86__ -D__64BIT__ $(QEMU_FLAG) $(CFLAGS_ANTARTICA)
   DEF_RUST_TARGET = x86_64-unknown-none
   LD_ARCH = i386:x86-64
   LD_ENTRY = _start_x86
   LD_BASE = 0x00100000
 else ifeq ($(REQ_ARCH),arm)
   DEF_CC = arm-none-eabi-gcc
-  DEF_CFLAGS = -fcommon -Wall -Wextra -ffreestanding -nostdlib -fno-stack-protector -march=armv7-a -D__ARM__ -D__32BIT__ $(CFLAGS_ANTARTICA)
+  DEF_CFLAGS = -fcommon -Wall -Wextra -ffreestanding -nostdlib -fno-stack-protector -march=armv7-a -D__ARM__ -D__32BIT__ $(QEMU_FLAG) $(CFLAGS_ANTARTICA)
   DEF_RUST_TARGET = armv7a-none-eabi
   LD_ARCH = arm
   LD_ENTRY = _start_arm
   LD_BASE = 0x40000000
 else ifeq ($(REQ_ARCH),arm64)
   DEF_CC = aarch64-linux-gnu-gcc
-  DEF_CFLAGS = -fcommon -Wall -Wextra -ffreestanding -nostdlib -fno-stack-protector -D__ARM__ -D__64BIT__ $(CFLAGS_ANTARTICA)
+  DEF_CFLAGS = -fcommon -Wall -Wextra -ffreestanding -nostdlib -fno-stack-protector $(QEMU_FLAG) -D__ARM__ -D__64BIT__ $(CFLAGS_ANTARTICA)
   DEF_RUST_TARGET = aarch64-unknown-none-softfloat
   LD_ARCH = aarch64
   LD_ENTRY = _start_arm
   LD_BASE = 0x40000000
 else ifeq ($(REQ_ARCH),riscv64)
   DEF_CC = riscv64-unknown-elf-gcc
-  DEF_CFLAGS = -fcommon -Wall -Wextra -ffreestanding -nostdlib -fno-stack-protector -mcmodel=medany -march=rv64gc -mabi=lp64d -D__RISCV__ -D__64BIT__ -D__QEMU__ $(CFLAGS_ANTARTICA)
+  DEF_CFLAGS = -fcommon -Wall -Wextra -ffreestanding -nostdlib -fno-stack-protector -mcmodel=medany -march=rv64gc -mabi=lp64d -D__RISCV__ -D__64BIT__ $(QEMU_FLAG) $(CFLAGS_ANTARTICA)
   DEF_RUST_TARGET = riscv64gc-unknown-none-elf
   LD_ARCH = riscv
   LD_ENTRY = _start64
@@ -162,7 +169,7 @@ else ifeq ($(REQ_ARCH),riscv64)
 else
   # Default: riscv 32
   DEF_CC = riscv64-unknown-elf-gcc
-  DEF_CFLAGS = -fcommon -Wall -Wextra -ffreestanding -nostdlib -fno-stack-protector -mcmodel=medany -march=rv32imac_zicsr_zifencei -mabi=ilp32 -D__RISCV__ -D__32BIT__ -D__QEMU__ $(CFLAGS_ANTARTICA)
+  DEF_CFLAGS = -fcommon -Wall -Wextra -ffreestanding -nostdlib -fno-stack-protector -mcmodel=medany -march=rv32imac_zicsr_zifencei -mabi=ilp32 -D__RISCV__ -D__32BIT__ $(QEMU_FLAG) $(CFLAGS_ANTARTICA)
   DEF_RUST_TARGET = riscv32imc-unknown-none-elf
   LD_ARCH = riscv
   LD_ENTRY = _start
@@ -189,6 +196,22 @@ USE_STRICT_IPC ?= 1
 USE_BOOT_PROTECT ?= 1
 USE_SSP ?= 0
 USE_AUDIT ?= 1
+USE_NAMED_KEYS ?= 1
+USE_SOS_MESSAGES ?= 1
+USE_NEO_PARTITION ?= 1
+USE_KILLSWITCH ?= 1
+ENFORCE_RO_NEO ?= 1
+ENFORCE_TRUSTED_ONLY ?= 1
+USE_SU ?= 0
+USE_REGISTRY ?= 1
+DISABLE_LOG_READER ?= 0
+DISABLE_NEO_LOGS ?= 0
+DISABLE_DEFAULT_FS_PATHS ?= 0
+USE_CUSTOM_FS_PATHS ?= 0
+# Partition security level: secure (default), normal, permissive
+PARTITION_LEVEL ?= secure
+# Bootloop max retries before saving reason and powering off
+MAX_BOOTLOOPS ?= 5
 
 NEO_FEATURES :=
 ifeq ($(USE_EFUSES),1)
@@ -210,6 +233,53 @@ ifeq ($(USE_SSP),1)
 endif
 ifeq ($(USE_AUDIT),1)
   CFLAGS += -D__USE_AUDIT__
+endif
+ifeq ($(USE_NAMED_KEYS),1)
+  CFLAGS += -D__USE_NAMED_KEYS__
+endif
+ifeq ($(USE_SOS_MESSAGES),1)
+  CFLAGS += -D__USE_SOS_MESSAGES__
+endif
+ifeq ($(USE_NEO_PARTITION),1)
+  CFLAGS += -D__USE_NEO_PARTITION__
+  NEO_FEATURES += neo_partition
+endif
+ifeq ($(USE_KILLSWITCH),1)
+  CFLAGS += -D__USE_KILLSWITCH__
+endif
+ifeq ($(ENFORCE_RO_NEO),1)
+  CFLAGS += -D__ENFORCE_RO_NEO__
+  NEO_FEATURES += enforce_ro_neo
+endif
+ifeq ($(ENFORCE_TRUSTED_ONLY),1)
+  CFLAGS += -D__ENFORCE_TRUSTED_ONLY__
+endif
+ifeq ($(USE_SU),1)
+  CFLAGS += -D__USE_SU__
+endif
+ifeq ($(USE_REGISTRY),1)
+  CFLAGS += -D__USE_REGISTRY__
+endif
+ifeq ($(DISABLE_LOG_READER),1)
+  CFLAGS += -D__DISABLE_LOG_READER__
+endif
+ifeq ($(DISABLE_NEO_LOGS),1)
+  CFLAGS += -D__DISABLE_NEO_LOGS__
+endif
+ifeq ($(DISABLE_DEFAULT_FS_PATHS),1)
+  CFLAGS += -D__DISABLE_DEFAULT_FS_PATHS__
+endif
+ifeq ($(USE_CUSTOM_FS_PATHS),1)
+  CFLAGS += -D__USE_CUSTOM_FS_PATHS__
+endif
+CFLAGS += -D__MAX_BOOTLOOPS__=$(MAX_BOOTLOOPS)
+ifeq ($(PARTITION_LEVEL),permissive)
+  CFLAGS += -D__PARTITION_PERMISSIVE__
+  $(warning WARNING: PARTITION_LEVEL=permissive is insecure and only for testing!)
+else ifeq ($(PARTITION_LEVEL),normal)
+  CFLAGS += -D__PARTITION_NORMAL__
+else
+  CFLAGS += -D__PARTITION_SECURE__
 endif
 ifeq ($(USE_STRICT_IPC),0)
   CFLAGS += -D__NO_STRICT_IPC__
