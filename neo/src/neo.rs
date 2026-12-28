@@ -904,7 +904,9 @@ pub fn trap_handler(mail_ptr: *mut Mail) {
             }
         }// device-bound authenticated anti-replay message
         CMD_FUSE_BURN => {
-            if FUSE_LOCKED.load(Ordering::Acquire) {
+            if !IS_AUTHENTICATED.load(Ordering::Acquire) {
+                status = STATUS_ERR_AUTH_FAILED;
+            } else if FUSE_LOCKED.load(Ordering::Acquire) {
                 status = STATUS_ERR_FUSE_LOCKED;
             } else if safe_slice.len() != 8 {
                 status = STATUS_ERR_INVALID_CMD;
@@ -1002,7 +1004,9 @@ pub fn trap_handler(mail_ptr: *mut Mail) {
             }
         }// verify HMAC then decrypt data partition block
         CMD_REGISTER_PATROL => {
-            if safe_slice.len() != 16 {
+            if !IS_AUTHENTICATED.load(Ordering::Acquire) {
+                status = STATUS_ERR_AUTH_FAILED;
+            } else if safe_slice.len() != 16 {
                 status = STATUS_ERR_INVALID_CMD;
             } else {
                 let base = u64::from_le_bytes([
@@ -1066,7 +1070,9 @@ pub fn trap_handler(mail_ptr: *mut Mail) {
             }
         }// verify at least 2 of 4 NamedKey fields match
         CMD_SOS_UPDATE => {
-            if safe_slice.is_empty() {
+            if !IS_AUTHENTICATED.load(Ordering::Acquire) {
+                status = STATUS_ERR_AUTH_FAILED;
+            } else if safe_slice.is_empty() {
                 status = STATUS_ERR_INVALID_CMD;
             } else {
                 let opt = safe_slice[0];
