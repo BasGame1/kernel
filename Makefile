@@ -426,7 +426,15 @@ dirs: $(OUT) $(CONFIG_H)
 
 $(OBJECTS): dirs
 	@true
-	
+
+CONFIG_NAME ?= custom-kcfg
+build_config:
+	@bash scripts/kcfg_parser.sh "$(CONFIG_NAME)"
+
+make_config:
+	@./scripts/create_config.sh "$(CONFIG)"
+
+create_config: make_config
 noshell_dirs: $(OUT) $(CONFIG_H)
 	@for dir in $(NOSHELL_DIRS); do $(MAKE) -C $$dir CC="$(CC)" CFLAGS="$(CFLAGS)" OUT=$(OUT) || exit 1; done
 
