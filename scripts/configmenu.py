@@ -216,15 +216,17 @@ def screen_option_detail(label, entry, cfg_path, groups, kcfg_path, kcfg_entries
         if entry["default"] is not None:
             print(f"  Default:     {entry['default']}")
         print(f"  Save target: {display_path(cfg_path)}")
-        print("\nKeys: [Up/Down/j/k] move | [Enter/Space] edit | [t] toggle | [v] value | [s] save | [b] back")
+        print("\nKeys: [Up/Down/j/k] move | [Enter/Space] edit | [t] toggle | [v] value | [s] save | [b] back | [q] quit")
         try:
             sys.stdout.write("option> ")
             sys.stdout.flush()
             cmd = read_menu_cmd(0)
         except (EOFError, KeyboardInterrupt):
-            return
-        if cmd in ("b", "back", "q", "quit"):
-            return
+            return "QUIT"
+        if cmd in ("b", "back"):
+            return None
+        if cmd in ("q", "quit"):
+            return "QUIT"
         if cmd in ("UP", "k"):
             cursor = (cursor - 1) % 2
             continue
@@ -263,7 +265,8 @@ def screen_option_detail(label, entry, cfg_path, groups, kcfg_path, kcfg_entries
             continue
         if cmd in ("s", "save"):
             save_config_file(cfg_path, groups)
-            save_kcfg(kcfg_path, kcfg_entries)
+            for _, p, es in groups:
+                save_kcfg(p, es)
             continue
 
 
@@ -276,23 +279,27 @@ def screen_group(label, kcfg_path, entries, cfg_path, groups):
             state = "ON " if e["active"] == "1" else "OFF"
             val = "" if e["value"] in ("none", "") else f" = {e['value']}"
             print(f"  {idx:2d}. [{state}] {e['name']}{val}")
-        print("\nKeys: <num> open option | [s] save | [b] back")
+        print("\nKeys: <num> open option | [s] save | [b] back | [q] quit")
         try:
             sys.stdout.write("group> ")
             sys.stdout.flush()
             cmd = read_menu_cmd(len(entries))
         except (EOFError, KeyboardInterrupt):
-            return
-        if cmd in ("b", "back", "q", "quit"):
-            return
+            return "QUIT"
+        if cmd in ("b", "back"):
+            return None
+        if cmd in ("q", "quit"):
+            return "QUIT"
         if cmd in ("s", "save"):
             save_config_file(cfg_path, groups)
-            save_kcfg(kcfg_path, entries)
+            for _, p, es in groups:
+                save_kcfg(p, es)
             continue
         if cmd.isdigit():
             i = int(cmd) - 1
             if 0 <= i < len(entries):
-                screen_option_detail(label, entries[i], cfg_path, groups, kcfg_path, entries)
+                if screen_option_detail(label, entries[i], cfg_path, groups, kcfg_path, entries) == "QUIT":
+                    return "QUIT"
 
 
 def main():
@@ -337,7 +344,8 @@ def main():
             i = int(cmd) - 1
             if 0 <= i < len(groups):
                 label, path, entries = groups[i]
-                screen_group(label, path, entries, cfg_path, groups)
+                if screen_group(label, path, entries, cfg_path, groups) == "QUIT":
+                    break
 
 
 if __name__ == "__main__":
