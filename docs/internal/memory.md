@@ -20,8 +20,13 @@ Uses virtual memory to allocate the space for programs
 - **Root Table**: 512 entries of 8 bytes each (4 KiB table).
 - **MMU Register**: `satp` (Mode 8 for Sv39, ASID, Root PPN).
 
+#### x86_64 4-Level Paging
+- **Levels**: `PML4` -> `PDPT` -> `PD` -> `PT` (4 KiB pages; splits 2 MiB boot pages when needed).
+- **Flags**: Real translation of `PTE_W` (`RW`), `PTE_U` (`US`, propagated to intermediate tables only when requested), and `NX` (bit 63 when `EFER.NXE` is enabled).
+- **Boot SSE/FXSR**: `arch_x86_entry.S` enables `CR4.OSFXSR`, `CR4.OSXMMEXCPT`, `CR0.MP`, and clears `CR0.EM`.
+
 > [!NOTE]
-> Paging for x86 and arm will come soon
+> ARMv7/ARM64 paging init is wired with `uintptr_t` addresses; RISC-V MMIO mappings (`CLINT`, `UART`) are guarded to RISC-V targets only.
 
 ### Page Table Entry (PTE) Flags
 ```c
@@ -64,3 +69,6 @@ int map_page(uintptr_t *root_pt, uintptr_t virt, uintptr_t phys, uint32_t flags)
 On RISC-V platforms, early boot code (`assembly/boot.S`) programs Machine-Mode PMP registers (`pmpcfg0`, `pmpaddr0`):
 - Locks down supervisor and unprivileged access to Machine-mode security enclaves and firmware.
 - Restricts unprivileged MMIO access strictly to regions explicitly granted through `pkcall_map_device()`.
+
+### CHERI-Style Capability Bounds
+Optional `cheri_cap_*` helpers (`USE_CHERI=1`) provide software-enforced monotonic capability narrowing (`cheri_cap_make`, `cheri_cap_derive`, `cheri_cap_check`, `cheri_cap_seal`) with wraparound rejection.
