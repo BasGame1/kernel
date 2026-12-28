@@ -435,6 +435,9 @@ make_config:
 	@./scripts/create_config.sh "$(CONFIG)"
 
 create_config: make_config
+
+configmenu:
+	@python3 scripts/configmenu.py
 noshell_dirs: $(OUT) $(CONFIG_H)
 	@for dir in $(NOSHELL_DIRS); do $(MAKE) -C $$dir CC="$(CC)" CFLAGS="$(CFLAGS)" OUT=$(OUT) || exit 1; done
 
