@@ -64,6 +64,11 @@ Once the system is running, Neo executes a patrol loop:
 > [!CAUTION]
 > Without hardware `efuses`/`rpmb`, `FUSE_BITS`, `ROLLBACK_COUNTER`, and `MAIL_SEQ` live in volatile RAM and reset on power loss.
 
+### Hardware-Isolated Neo (`config/neo.struc`) & External Trust Engine
+- Pass `USE_NEO_HW_ISOLATION=1` (and optional `NEO_STRUC_FILE=config/neo.struc`) to configure Neo on a separate isolated chip (`ARCH`, `ADR`, `LITTLE_K`, `MEM_SIZE`, `OWN_SSD`, `PARTITION_OWN_SSD`, `DECRYPT_AT_CHANGE`, `NO_ENCRYPTION`, `ALLOW_UPDATES`, `BUILD_ALONE`, `USE_ROM`).
+- The build warns if `NO_ENCRYPTION=1` or `ALLOW_UPDATES=0` is set in `neo.struc`.
+- Pass `USE_EXTERNAL_TRUST_ENGINE=1` to delegate trust operations to an existing hardware trust engine (e.g., ARM TrustZone).
+
 ---
 
 ## Mailbox Command Reference
