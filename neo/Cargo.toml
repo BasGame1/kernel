@@ -17,6 +17,7 @@ secure_comms = []
 patrol = []
 neo_partition = []
 enforce_ro_neo = []
+tpm = []
 
 [profile.dev]
 panic = "abort"
