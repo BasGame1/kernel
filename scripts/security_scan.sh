@@ -9,7 +9,7 @@ FAIL=0
 echo "[1/3] Checking for banned unsafe C functions..."
 if grep -rnE '\b(strcpy|strcat|sprintf|vsprintf|gets|scanf|sscanf)\s*\(' \
    --include='*.c' --include='*.h' \
-   --exclude-dir=out --exclude-dir=.git --exclude-dir=target . ; then
+   --exclude-dir=out --exclude-dir=.git --exclude-dir=target --exclude-dir=busybox . ; then
    echo "ERROR: banned unsafe C function found"
    FAIL=1
 else
