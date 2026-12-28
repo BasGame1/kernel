@@ -1,0 +1,18 @@
+# shell config
+var use_primitive:
+   depends_on:
+   active: 0
+   value: none
+   description: Enable a small kernel shell for debugging
+   
+var use_busybox:
+   depends_on: !use_bash
+   active: 0
+   value: none
+   description: Compiles with a busybox binary
+
+var use_bash:
+   depends_on: !use_busybox
+   active: 0
+   value: none
+   description: Compiles with the bash shell
