@@ -211,6 +211,10 @@ USE_CUSTOM_FS_PATHS ?= 0
 EXP_USE_NETWORK ?= 0
 EXP_USE_TPM ?= 0
 EXP_USE_EFUSE_HW ?= 0
+USE_CHERI ?= 0
+USE_NEO_HW_ISOLATION ?= 0
+NEO_STRUC_FILE ?= config/neo.struc
+USE_EXTERNAL_TRUST_ENGINE ?= 0
 # Partition security level: secure (default), normal, permissive
 PARTITION_LEVEL ?= secure
 # Bootloop max retries before saving reason and powering off
@@ -284,6 +288,28 @@ ifeq ($(EXP_USE_TPM),1)
 endif
 ifeq ($(EXP_USE_EFUSE_HW),1)
   CFLAGS += -D__EXP_USE_EFUSE_HW__
+endif
+ifeq ($(USE_CHERI),1)
+  CFLAGS += -D__USE_CHERI__
+endif
+ifeq ($(USE_NEO_HW_ISOLATION),1)
+  ifeq ($(wildcard $(NEO_STRUC_FILE)),)
+    $(error NEO_STRUC_FILE '$(NEO_STRUC_FILE)' does not exist!)
+  endif
+  CFLAGS += -D__USE_NEO_HW_ISOLATION__ -D__NEO_STRUC_PATH__=\"$(NEO_STRUC_FILE)\"
+  NEO_FEATURES += neo_hw_isolation
+  ifeq ($(shell grep -E '^[[:space:]]*NO_ENCRYPTION=1' $(NEO_STRUC_FILE) 2>/dev/null),)
+  else
+    $(warning WARNING: $(NEO_STRUC_FILE) has NO_ENCRYPTION=1 (isolated Neo storage unencrypted!))
+  endif
+  ifeq ($(shell grep -E '^[[:space:]]*ALLOW_UPDATES=0' $(NEO_STRUC_FILE) 2>/dev/null),)
+  else
+    $(warning WARNING: $(NEO_STRUC_FILE) has ALLOW_UPDATES=0 (isolated Neo updates require manual flashing))
+  endif
+endif
+ifeq ($(USE_EXTERNAL_TRUST_ENGINE),1)
+  CFLAGS += -D__USE_EXTERNAL_TRUST_ENGINE__
+  NEO_FEATURES += external_trust_engine
 endif
 CFLAGS += -D__MAX_BOOTLOOPS__=$(MAX_BOOTLOOPS)
 ifeq ($(PARTITION_LEVEL),permissive)
