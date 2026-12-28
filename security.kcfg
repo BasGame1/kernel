@@ -4,98 +4,118 @@ var use_su:
    depends_on: none
    active: 0
    value: none
+   description: Enable superuser (/su) account support
 
 var select_partition_level:
    depends_on: none
    active: 1
    value: secure # secure, normal, permissive
+   description: Select partition security level (secure, normal, or permissive)
 
 var use_registry:
    depends_on: none
    active: 1
    value: none
+   description: Enable filesystem-based persistent configuration under /config
 
 var use_neo_partition:
    depends_on: select_partition_level.secure
    active: 1
    value: none
+   description: Isolate Neo code and keys inside the dedicated /neo partition
 
 var enforce_ro_neo:
    depends_on: use_neo_partition
    active: 1
    value: none
+   description: Verify Neo read-only key digest on every mailbox request
 
 var use_named_keys:
    depends_on: none
    active: 1
    value: none
+   description: Enable 4-field NamedKey verification separated by '00'
 
 var use_sos_messages:
    depends_on: use_named_keys
    active: 1
    value: none
+   description: Enable third-key SOS recovery update packages
 
 var use_killswitch:
    depends_on: use_sos_messages
    active: 1
    value: none
+   description: Enable emergency killswitch to wipe keys and halt updates
 
 var enforce_trusted_only:
    depends_on: none
    active: 1
    value: none
+   description: Require signed actions for trusted PID 0 boot tasks
 
 var enforce_pkcalls_security:
    depends_on: none
    active: 1
    value: none
+   description: Restrict PKCALL_MAP_DEVICE to authorized hardware driver GIDs
 
 var disable_log_reader:
    depends_on: none
    active: 0
    value: none
+   description: Disable the secure_log_reader() filtered log interface
 
 var disable_neo_logs:
    depends_on: !use_neo_partition
    active: 0
    value: none
+   description: Disable Neo internal security log recording
 
 var disable_default_fs_paths:
    depends_on: none
    active: 0
    value: none
+   description: Skip creating default filesystem directory hierarchy
 
 var use_custom_fs_paths:
    depends_on: disable_default_fs_paths
    active: 0
    value: none
+   description: Load custom filesystem directory mapping from /boot/root.dirs
 
 var exp_use_network:
    depends_on: none
    active: 0
    value: none
+   description: Experimental network stack support
 
 var exp_use_tpm:
    depends_on: use_neo_partition
    active: 0
    value: none
+   description: Experimental hardware TPM backend integration
 
 var exp_use_efuse_hw:
    depends_on: use_neo_partition
    active: 0
    value: none
+   description: Experimental physical eFuse backend integration
 
 var exp_use_cheri:
    depends_on: none
    active: 0
    value: none
+   description: Experimental CHERI-style capability bounds on RISC-V
 
 var use_neo_hw_isolation:
    depends_on: none
    active: 0
    value: config/neo.struc
+   description: Configure Neo on an isolated chip using NEO_STRUC_FILE and NEO_ARCH
 
 var use_external_trust_engine:
    depends_on: none
    active: 0
    value: none
+   description: Delegate root-of-trust operations to external hardware (e.g. ARM TrustZone)
