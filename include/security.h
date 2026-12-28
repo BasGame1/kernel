@@ -94,4 +94,35 @@ size_t secure_log_reader(uint32_t caller_pid, uint32_t target_pid, bool include_
 /* root.dirs parser for custom fs paths */
 size_t parse_root_dirs(const char *content, char keys[][32], char vals[][64], size_t max_entries);
 
+/* CHERI-style capability bounds & permissions (RISC-V / software fallback) */
+#define CHERI_PERM_R (1U << 0)
+#define CHERI_PERM_W (1U << 1)
+#define CHERI_PERM_X (1U << 2)
+
+struct cheri_cap {
+   uintptr_t base;
+   size_t len;
+   size_t offset;
+   uint32_t perms;
+   bool sealed;
+};
+
+struct cheri_cap cheri_cap_make(uintptr_t base, size_t len, uint32_t perms);
+bool cheri_cap_derive(const struct cheri_cap *parent, size_t offset, size_t len, uint32_t perms, struct cheri_cap *out);
+bool cheri_cap_check(const struct cheri_cap *cap, size_t offset, size_t len, uint32_t req_perms);
+void cheri_cap_seal(struct cheri_cap *cap);
+
+/* External trust engine (e.g. ARM TrustZone / TPM) */
+struct ext_trust_ops {
+   const char *name;
+   int (*init)(void);
+   int (*get_random)(uint64_t *out);
+   int (*verify_sig)(const uint8_t *data, size_t len, const uint8_t *sig, size_t sig_len);
+};
+
+bool ext_trust_register(const struct ext_trust_ops *ops);
+bool ext_trust_is_active(void);
+int ext_trust_get_random(uint64_t *out);
+int ext_trust_verify_sig(const uint8_t *data, size_t len, const uint8_t *sig, size_t sig_len);
+
 #endif

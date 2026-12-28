@@ -550,3 +550,99 @@ size_t parse_root_dirs(const char *content, char keys[][32], char vals[][64], si
    }// while
    return count;
 }// parse_root_dirs
+
+/* --- CHERI-style capability bounds & permissions --- */
+
+struct cheri_cap cheri_cap_make(uintptr_t base, size_t len, uint32_t perms) {
+   struct cheri_cap c;
+   if (base > UINTPTR_MAX - len) {
+      c.base = 0;
+      c.len = 0;
+      c.offset = 0;
+      c.perms = 0;
+      c.sealed = true;
+      return c;
+   }// if
+   c.base = base;
+   c.len = len;
+   c.offset = 0;
+   c.perms = perms & (CHERI_PERM_R | CHERI_PERM_W | CHERI_PERM_X);
+   c.sealed = false;
+   return c;
+}// cheri_cap_make
+
+bool cheri_cap_derive(const struct cheri_cap *parent, size_t offset, size_t len, uint32_t perms, struct cheri_cap *out) {
+   if (!parent || !out || parent->sealed) {
+      return false;
+   }// if
+   if (offset > parent->len || len > parent->len - offset) {
+      return false;
+   }// if
+   if (parent->base > UINTPTR_MAX - offset) {
+      return false;
+   }// if
+   out->base = parent->base + offset;
+   out->len = len;
+   out->offset = 0;
+   /* Strictly monotonic: may only narrow permissions */
+   out->perms = parent->perms & perms;
+   out->sealed = false;
+   return true;
+}// cheri_cap_derive
+
+bool cheri_cap_check(const struct cheri_cap *cap, size_t offset, size_t len, uint32_t req_perms) {
+   if (!cap || cap->sealed) {
+      return false;
+   }// if
+   if ((cap->perms & req_perms) != req_perms) {
+      return false;
+   }// if
+   if (offset > cap->len || len > cap->len - offset) {
+      return false;
+   }// if
+   return true;
+}// cheri_cap_check
+
+void cheri_cap_seal(struct cheri_cap *cap) {
+   if (cap) {
+      cap->sealed = true;
+   }// if
+}// cheri_cap_seal
+
+/* --- External trust engine dispatch (e.g. ARM TrustZone / TPM) --- */
+
+static struct ext_trust_ops active_ext_trust_storage;
+static bool active_ext_trust_set = false;
+
+bool ext_trust_register(const struct ext_trust_ops *ops) {
+   if (active_ext_trust_set) {
+      return false;
+   }// if
+   if (!ops || !ops->init || !ops->get_random || !ops->verify_sig) {
+      return false;
+   }// if
+   if (ops->init() != 0) {
+      return false;
+   }// if
+   active_ext_trust_storage = *ops;
+   active_ext_trust_set = true;
+   return true;
+}// ext_trust_register
+
+bool ext_trust_is_active(void) {
+   return active_ext_trust_set;
+}// ext_trust_is_active
+
+int ext_trust_get_random(uint64_t *out) {
+   if (!active_ext_trust_set || !out) {
+      return -1;
+   }// if
+   return active_ext_trust_storage.get_random(out);
+}// ext_trust_get_random
+
+int ext_trust_verify_sig(const uint8_t *data, size_t len, const uint8_t *sig, size_t sig_len) {
+   if (!active_ext_trust_set || !data || !sig || len == 0 || sig_len == 0) {
+      return -1;
+   }// if
+   return active_ext_trust_storage.verify_sig(data, len, sig, sig_len);
+}// ext_trust_verify_sig
