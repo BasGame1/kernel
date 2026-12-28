@@ -69,3 +69,18 @@ var use_custom_fs_paths:
    depends_on: disable_default_fs_paths
    active: 0
    value: none
+
+var exp_use_network:
+   depends_on: none
+   active: 0
+   value: none
+
+var exp_use_tpm:
+   depends_on: use_neo_partition
+   active: 0
+   value: none
+
+var exp_use_efuse_hw:
+   depends_on: use_neo_partition
+   active: 0
+   value: none
