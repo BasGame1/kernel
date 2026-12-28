@@ -28,6 +28,15 @@ def read_key():
         ch = sys.stdin.read(1)
         if ch == "\x03":
             raise KeyboardInterrupt
+        if ch == "\x1b":
+            nxt = sys.stdin.read(1)
+            if nxt == "[":
+                arr = sys.stdin.read(1)
+                if arr == "A":
+                    return "UP"
+                if arr == "B":
+                    return "DOWN"
+            return ch
         return ch
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
@@ -41,6 +50,8 @@ def read_menu_cmd(max_num):
         ch = read_key()
         if not ch:
             return "q"
+        if ch in ("UP", "DOWN"):
+            return ch
         if ch in ("\r", "\n"):
             print()
             return buf.strip()
@@ -50,7 +61,7 @@ def read_menu_cmd(max_num):
                 sys.stdout.write("\b \b")
                 sys.stdout.flush()
             continue
-        if not buf and ch.isalpha():
+        if not buf and (ch.isalpha() or ch == " "):
             print(ch)
             return ch.lower()
         if ch.isdigit():
@@ -191,18 +202,21 @@ def save_kcfg(path, entries):
 
 
 def screen_option_detail(label, entry, cfg_path, groups, kcfg_path, kcfg_entries):
+    cursor = 0
     while True:
         clear_screen()
         state = "ON" if entry["active"] == "1" else "OFF"
+        mark_a = ">" if cursor == 0 else " "
+        mark_v = ">" if cursor == 1 else " "
         print(f"=== {label} > {entry['name']} ===")
-        print(f"  Active:      {state} ({entry['active']})")
-        print(f"  Value:       {entry['value']}")
+        print(f"{mark_a} Active:      {state} ({entry['active']})")
+        print(f"{mark_v} Value:       {entry['value']}")
         print(f"  Depends on:  {entry['depends_on']}")
         print(f"  Description: {entry['description'] or '(none)'}")
         if entry["default"] is not None:
             print(f"  Default:     {entry['default']}")
         print(f"  Save target: {display_path(cfg_path)}")
-        print("\nKeys: [t] toggle | [v] set value | [s] save | [b] back")
+        print("\nKeys: [Up/Down/j/k] move | [Enter/Space] edit | [t] toggle | [v] value | [s] save | [b] back")
         try:
             sys.stdout.write("option> ")
             sys.stdout.flush()
@@ -211,6 +225,24 @@ def screen_option_detail(label, entry, cfg_path, groups, kcfg_path, kcfg_entries
             return
         if cmd in ("b", "back", "q", "quit"):
             return
+        if cmd in ("UP", "k"):
+            cursor = (cursor - 1) % 2
+            continue
+        if cmd in ("DOWN", "j"):
+            cursor = (cursor + 1) % 2
+            continue
+        if cmd in ("", " "):
+            if cursor == 0:
+                entry["active"] = "0" if entry["active"] == "1" else "1"
+            else:
+                try:
+                    new_val = input("New value> ").strip()
+                except (EOFError, KeyboardInterrupt):
+                    continue
+                if new_val:
+                    entry["value"] = new_val
+                    entry["active"] = "1" if new_val not in ("0", "none") else entry["active"]
+            continue
         if cmd in ("t", "toggle"):
             entry["active"] = "0" if entry["active"] == "1" else "1"
             continue
