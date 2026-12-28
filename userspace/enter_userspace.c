@@ -150,7 +150,14 @@ void userspace_init() {
    (void)kernel_trap_stack_page;
 #endif
    infon("Starting and entering userspace");
+#if defined(__x86_64__)
+   infon("No multiboot ELF module loaded; halting safely in supervisor mode");
+   while (1) {
+      asm volatile("hlt");
+   }// while
+#else
    enter_userspace((uintptr_t)test_user_program, user_stack);
+#endif
 }// userspace_init
 
 void enter_userspace(uintptr_t entry, uintptr_t user_stack) {
