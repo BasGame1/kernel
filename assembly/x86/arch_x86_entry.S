@@ -80,7 +80,7 @@ _start_x86:
    loop 2b
 
    mov %cr4, %eax
-   or $(1 << 5), %eax
+   or $((1 << 5) | (1 << 9) | (1 << 10)), %eax
    mov %eax, %cr4
 
    mov $pml4_table, %eax
@@ -92,7 +92,8 @@ _start_x86:
    wrmsr
 
    mov %cr0, %eax
-   or $(1 << 31), %eax
+   and $~(1 << 2), %eax
+   or $((1 << 1) | (1 << 31)), %eax
    mov %eax, %cr0
 
    lgdt (gdt64_ptr)
