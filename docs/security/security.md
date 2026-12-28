@@ -127,6 +127,9 @@ During initial bootstrap (`assembly/boot.S`), Machine mode configures Physical M
 | `DISABLE_DEFAULT_FS_PATHS` | `0` | `__DISABLE_DEFAULT_FS_PATHS__` | Skip default directory creation |
 | `USE_CUSTOM_FS_PATHS` | `0` | `__USE_CUSTOM_FS_PATHS__` | Read custom paths from `/boot/root.dirs` |
 | `QEMU` | `1` | `__QEMU__` | Set `QEMU=0` for real hardware builds |
+| `USE_CHERI` | `0` | `__USE_CHERI__` | Enable experimental CHERI capability hooks on RISC-V |
+| `USE_NEO_HW_ISOLATION` | `0` | `__USE_NEO_HW_ISOLATION__` | Load Neo on isolated hardware via `NEO_STRUC_FILE` (`config/neo.struc`) |
+| `USE_EXTERNAL_TRUST_ENGINE` | `0` | `__USE_EXTERNAL_TRUST_ENGINE__` | Delegate root-of-trust to external engine (e.g. ARM TrustZone) |
 
 ---
 
