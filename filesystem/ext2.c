@@ -122,7 +122,11 @@ void init_ext2(void) {
    ext2_ready = false;
    static uint8_t buffer[4096];
    if (ext2_virtio_transfer(2, buffer, false) != 0 || ext2_virtio_transfer(3, buffer + 512, false) != 0) {
-      errorn("Failed to read ext2 superblock");
+      if (ext2_ramdisk_base == 0) {
+         infon("ext2: no block device or ramdisk attached yet, deferring init");
+      } else {
+         errorn("Failed to read ext2 superblock");
+      }// if
       return;
    }// if
    struct ext2_super_block *sb = (struct ext2_super_block *)buffer;
