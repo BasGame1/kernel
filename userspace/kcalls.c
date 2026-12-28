@@ -26,6 +26,7 @@ static bool check_kcall_permission(uint32_t gid, uint32_t kcall_num) {
       case KCALL_IPC_SEND:
       case KCALL_IPC_RECV:
       case KCALL_IPC_CALL:
+      case KCALL_EXEC:
          return true;
       case PKCALL_MAP_DEVICE:
          return (gid == SCREEN_GID || gid == KEYBOARD_GID ||
@@ -120,6 +121,16 @@ void kcall_analyze(struct trap_frame *frame) {
       case KCALL_GET_PID_BY_GID:
          frame->a0 = get_pid_by_gid(frame->a0);
          break;
+      case KCALL_EXEC: {
+         const char *path = (const char *)frame->a0;
+         if (!is_valid_user_buf(path, 1)) {
+            frame->a0 = (uint32_t)-1;
+            break;
+         }// if
+         errorn("kcall_exec: native ELF exec backend not mounted");
+         frame->a0 = (uint32_t)-1;
+         break;
+      }// case KCALL_EXEC
       default:
          errorn("Unknown kcall");
          frame->a0 = (uint32_t)-1;
@@ -368,6 +379,12 @@ uintptr_t x86_kcall_handler(uintptr_t nr, uintptr_t a0, uintptr_t a1, uintptr_t 
          return 0;
       case KCALL_GET_PID_BY_GID:
          return get_pid_by_gid((uint32_t)a0);
+      case KCALL_EXEC:
+         if (!is_valid_user_buf((const void *)a0, 1)) {
+            return (uintptr_t)-1;
+         }// if
+         errorn("kcall_exec: native ELF exec backend not mounted");
+         return (uintptr_t)-1;
       case PKCALL_MAP_DEVICE: {
          if (current_pid == -1) {
             return (uintptr_t)-1;
