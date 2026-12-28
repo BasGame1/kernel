@@ -65,4 +65,33 @@ struct sec_audit_entry {
 void sec_audit_record(uint32_t event, uint32_t gid, uint64_t arg);
 size_t sec_audit_read(struct sec_audit_entry *out, size_t max_out);
 
+/* Partition security level */
+#define PART_LEVEL_SECURE     1
+#define PART_LEVEL_NORMAL     2
+#define PART_LEVEL_PERMISSIVE 3
+int get_partition_level(void);
+
+/* Bootloop protection */
+#ifndef __MAX_BOOTLOOPS__
+#define __MAX_BOOTLOOPS__ 5
+#endif
+bool bootloop_check_and_increment(void);
+void bootloop_reset(void);
+
+/* Structured logging & secure_log_reader */
+#define LOG_LEVEL_ERROR   0
+#define LOG_LEVEL_INFO    1
+#define LOG_LEVEL_WARNING 2
+#define LOG_LEVEL_SUCCESS 3
+#define LOG_LEVEL_DEBUG   4
+#define LOG_LEVEL_OTHER   5
+
+void structured_log(int level, uint32_t pid, const char *func, const char *msg, bool is_kernel);
+void warning(const char *msg);
+void log_other(const char *msg);
+size_t secure_log_reader(uint32_t caller_pid, uint32_t target_pid, bool include_kernel, char *out, size_t max_out);
+
+/* root.dirs parser for custom fs paths */
+size_t parse_root_dirs(const char *content, char keys[][32], char vals[][64], size_t max_entries);
+
 #endif

@@ -17,6 +17,10 @@ handler_t exception_handlers[16];
 extern void kernel_init() {
    start_screen();
    successn("Kernel Starting");
+#ifdef __PARTITION_PERMISSIVE__
+   warning("PARTITION_LEVEL=permissive is insecure; use only for testing");
+   printn("[WARNING] PARTITION_LEVEL=permissive is insecure; use only for testing");
+#endif
    
    #ifdef __USE_AB__
       update_protection();

@@ -59,6 +59,18 @@ int check_command(char *full_command) {
       call_ls(argc, argv);
    } else if (strcmp(command, "memcpy") == 0) {
       call_memcpy(argc, argv);
+   } else if (strcmp(command, "kernellog") == 0) {
+      char buf[512];
+      secure_log_reader(0, 0, true, buf, sizeof(buf));
+      print(buf);
+   } else if (strcmp(command, "userlog") == 0) {
+      char buf[512];
+      secure_log_reader(0, 0, false, buf, sizeof(buf));
+      print(buf);
+   } else if (strcmp(command, "showlogs") == 0) {
+      char buf[512];
+      secure_log_reader(0, 0, true, buf, sizeof(buf));
+      print(buf);
    } else if (strcmp(command, "exit") == 0) {
       return 1;
    } else {

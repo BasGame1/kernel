@@ -357,3 +357,196 @@ size_t sec_audit_read(struct sec_audit_entry *out, size_t max_out) {
    return 0;
 #endif
 }// sec_audit_read
+
+/* --- Partition security level --- */
+
+int get_partition_level(void) {
+#if defined(__PARTITION_PERMISSIVE__)
+   return PART_LEVEL_PERMISSIVE;
+#elif defined(__PARTITION_NORMAL__)
+   return PART_LEVEL_NORMAL;
+#else
+   return PART_LEVEL_SECURE;
+#endif
+}// get_partition_level
+
+/* --- Bootloop protection --- */
+
+static int bootloop_count = 0;
+
+bool bootloop_check_and_increment(void) {
+   bootloop_count++;
+   if (bootloop_count >= __MAX_BOOTLOOPS__) {
+      sec_audit_record(AUDIT_SECURELEVEL, 0, (uint64_t)bootloop_count);
+      return false;
+   }// if
+   return true;
+}// bootloop_check_and_increment
+
+void bootloop_reset(void) {
+   bootloop_count = 0;
+}// bootloop_reset
+
+/* --- Structured logging & secure_log_reader --- */
+
+#define SEC_LOG_MAX_ENTRIES 32
+#define SEC_LOG_MSG_LEN 96
+
+struct sec_log_entry {
+   uint64_t time;
+   uint32_t pid;
+   int level;
+   bool is_kernel;
+   char func[24];
+   char msg[SEC_LOG_MSG_LEN];
+};
+
+static struct sec_log_entry sec_logs[SEC_LOG_MAX_ENTRIES];
+static size_t sec_log_head = 0;
+static size_t sec_log_count = 0;
+
+static void copy_str_bounded(char *dst, const char *src, size_t max_len) {
+   size_t i = 0;
+   if (src) {
+      while (src[i] != '\0' && i + 1 < max_len) {
+         dst[i] = src[i];
+         i++;
+      }// while
+   }// if
+   dst[i] = '\0';
+}// copy_str_bounded
+
+void structured_log(int level, uint32_t pid, const char *func, const char *msg, bool is_kernel) {
+   struct sec_log_entry *e = &sec_logs[sec_log_head];
+#if defined(__USE_KASLR__) || defined(__USE_FUNC_HASH__) || defined(__USE_SSP__) || defined(__USE_AUDIT__)
+   e->time = sec_entropy_u64();
+#else
+   e->time = 0;
+#endif
+   e->pid = pid;
+   e->level = level;
+   e->is_kernel = is_kernel;
+   copy_str_bounded(e->func, func ? func : "unknown", sizeof(e->func));
+   copy_str_bounded(e->msg, msg ? msg : "", sizeof(e->msg));
+   sec_log_head = (sec_log_head + 1) % SEC_LOG_MAX_ENTRIES;
+   if (sec_log_count < SEC_LOG_MAX_ENTRIES) {
+      sec_log_count++;
+   }// if
+}// structured_log
+
+void warning(const char *msg) {
+   structured_log(LOG_LEVEL_WARNING, 0, __func__, msg, true);
+}// warning
+
+void log_other(const char *msg) {
+   structured_log(LOG_LEVEL_OTHER, 0, __func__, msg, true);
+}// log_other
+
+static const char *log_level_str(int level) {
+   switch (level) {
+      case LOG_LEVEL_ERROR:   return "ERROR";
+      case LOG_LEVEL_INFO:    return "INFO";
+      case LOG_LEVEL_WARNING: return "WARNING";
+      case LOG_LEVEL_SUCCESS: return "SUCCESS";
+      case LOG_LEVEL_DEBUG:   return "DEBUG";
+      default:                return "OTHER";
+   }// switch
+}// log_level_str
+
+size_t secure_log_reader(uint32_t caller_pid, uint32_t target_pid, bool include_kernel, char *out, size_t max_out) {
+#ifdef __DISABLE_LOG_READER__
+   (void)caller_pid;
+   (void)target_pid;
+   (void)include_kernel;
+   (void)out;
+   (void)max_out;
+   return 0;
+#else
+   if (!out || max_out == 0) {
+      return 0;
+   }// if
+   size_t pos = 0;
+   size_t start = (sec_log_head + SEC_LOG_MAX_ENTRIES - sec_log_count) % SEC_LOG_MAX_ENTRIES;
+   bool can_read_all = (caller_pid == 0 || caller_pid == 1000);
+   for (size_t i = 0; i < sec_log_count && pos + 1 < max_out; i++) {
+      const struct sec_log_entry *e = &sec_logs[(start + i) % SEC_LOG_MAX_ENTRIES];
+      if (!can_read_all && e->pid != caller_pid) {
+         continue;
+      }// if
+      if (target_pid != 0 && e->pid != target_pid) {
+         continue;
+      }// if
+      if (!include_kernel && e->is_kernel) {
+         continue;
+      }// if
+      const char *lvl = log_level_str(e->level);
+      const char *parts[7] = { "[", lvl, "]-[", e->func, "] ", e->msg, "\n" };
+      for (int p = 0; p < 7 && pos + 1 < max_out; p++) {
+         for (size_t k = 0; parts[p][k] != '\0' && pos + 1 < max_out; k++) {
+            out[pos++] = parts[p][k];
+         }// for
+      }// for
+   }// for
+   out[pos] = '\0';
+   return pos;
+#endif
+}// secure_log_reader
+
+/* --- root.dirs parser (#, //, and block comments) --- */
+
+size_t parse_root_dirs(const char *content, char keys[][32], char vals[][64], size_t max_entries) {
+   if (!content || !keys || !vals || max_entries == 0) {
+      return 0;
+   }// if
+   size_t count = 0;
+   size_t i = 0;
+   bool in_block = false;
+   while (content[i] != '\0' && count < max_entries) {
+      if (in_block) {
+         if (content[i] == '*' && content[i + 1] == '/') {
+            in_block = false;
+            i += 2;
+         } else {
+            i++;
+         }// if
+         continue;
+      }// if
+      if (content[i] == ' ' || content[i] == '\t' || content[i] == '\r' || content[i] == '\n') {
+         i++;
+         continue;
+      }// if
+      if (content[i] == '/' && content[i + 1] == '*') {
+         in_block = true;
+         i += 2;
+         continue;
+      }// if
+      if (content[i] == '#' || (content[i] == '/' && content[i + 1] == '/')) {
+         while (content[i] != '\0' && content[i] != '\n') {
+            i++;
+         }// while
+         continue;
+      }// if
+      /* Parse key=value */
+      size_t klen = 0;
+      while (content[i] != '\0' && content[i] != '=' && content[i] != '\n' && klen + 1 < 32) {
+         keys[count][klen++] = content[i++];
+      }// while
+      keys[count][klen] = '\0';
+      if (content[i] != '=') {
+         while (content[i] != '\0' && content[i] != '\n') {
+            i++;
+         }// while
+         continue;
+      }// if
+      i++;
+      size_t vlen = 0;
+      while (content[i] != '\0' && content[i] != '\n' && content[i] != '\r' && vlen + 1 < 64) {
+         vals[count][vlen++] = content[i++];
+      }// while
+      vals[count][vlen] = '\0';
+      if (klen > 0 && vlen > 0 && vals[count][0] == '/') {
+         count++;
+      }// if
+   }// while
+   return count;
+}// parse_root_dirs
