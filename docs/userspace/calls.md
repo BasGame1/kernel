@@ -40,6 +40,7 @@ The kernel implements a minimalist microkernel system call interface (`kcalls`).
 | `2` | `KCALL_IPC_RECV` | `uint32_t user_ipc_recv(uint32_t src_pid, void *buf)` | Capability checked | Synchronous message reception from source process |
 | `3` | `KCALL_IPC_CALL` | `uint32_t user_ipc_call(uint32_t dest_pid, void *msg, void *reply)` | Capability checked | Atomic bidirectional synchronous RPC transaction |
 | `4` | `KCALL_GET_PID_BY_GID` | `uint32_t user_get_pid_by_gid(uint32_t gid)` | Unprivileged | Resolves process ID for designated capability Group ID |
+| `5` | `KCALL_EXEC` | `int exec(const char *path, char *const argv[])` | Capability checked | Validates path, reads `\x7FELF` from `ext2`, dispatches loader |
 | `10` | `PKCALL_MAP_DEVICE` | `uint32_t pkcall_map_device(uintptr_t phys, uintptr_t virt)` | Privileged (`SID`/`GID`) | Maps physical device MMIO range into address space |
 
 ---
@@ -113,6 +114,14 @@ uint32_t user_get_pid_by_gid(uint32_t gid);
   - `gid`: Capability group identifier (e.g., `FS_GID`, `SCREEN_GID`, `ANTARTICA_GID`).
 - **Return Value**: Process ID (`pid >= MIN_PID`) of registered service, or `0` if service not running.
 
+### 5: `KCALL_EXEC`
+- **Description**: Loads and executes an ELF binary from `ext2` via `do_kcall_exec()`.
+- **Validation**:
+  - `user_path` checked via `is_valid_user_buf(user_path, EXEC_MAX_PATH_LEN)`.
+  - Must be non-empty, NUL-terminated within 128 bytes, and free of `..` path traversal.
+  - Verifies `\x7FELF` magic before invoking `antartica_elf_exec()`.
+- **Userspace Wrapper**: Standalone `libc/` (`libc/libc.h`, `libc/libc.c`, built separately into `liblyncex_c.a`) exposes `exec()`, `write()`, `read()`, `sbrk()`, `malloc()`, `free()`, `isatty()`, and `_exit()` using raw traps only.
+
 ### 10: `PKCALL_MAP_DEVICE`
 
 > [!CAUTION]
@@ -137,11 +146,13 @@ All userspace buffer pointers passed to kcalls undergo mandatory hardware and so
 1. **Null Pointer Check**: Buffer address must not be zero.
 2. **Userspace Range Verification**:
    ```c
-   bool is_valid_user_buf(const void *buf, size_t len) {
-      uintptr_t start = (uintptr_t)buf;
-      uintptr_t end = start + len;
-      if (end < start) return false; // Overflow check
-      return (start >= USER_MEM_START && end <= USER_MEM_END);
+   bool is_valid_user_buf(const void *ptr, size_t size) {
+      if (!ptr || size == 0) return false;
+      uintptr_t addr = (uintptr_t)buf;
+      uintptr_t end;
+      if (__builtin_add_overflow(addr, size, &end)) return false;
+      if (addr < END_MEMORY && end > START_MEMORY) return false;
+      return true;
    }
    ```
 3. **Alignment**: 64-byte IPC messages must adhere to word alignment boundaries (`sizeof(uintptr_t)`).
