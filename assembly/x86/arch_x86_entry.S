@@ -206,6 +206,9 @@ setup_idt:
    movl $0, 12(%rdi)
 
    lidt (idt64_ptr)
+   mov $0xFF, %al
+   outb %al, $0x21
+   outb %al, $0xA1
    ret
 
 .global x86_int80_entry
