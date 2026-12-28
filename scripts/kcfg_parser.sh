@@ -41,6 +41,7 @@ divide_files() {
             touch "$TMP/$var"
             continue
         elif [[ $line == *depends_on:* ]]; then
+            [ -f "$TMP/$var" ] || continue
             if [[ $line == *depends_on:\ none* ]]; then
                 printf "\n" >> "$TMP/$var"
                 continue
@@ -48,6 +49,7 @@ divide_files() {
                 echo "$line" | cut -d':' -f2 | xargs >> "$TMP/$var"
             fi
         elif [[ $line == *default:* ]]; then
+            [ -f "$TMP/$var" ] || continue
             if [[ $line == *default:\ 0* ]]; then
                 continue
             else
@@ -58,12 +60,15 @@ divide_files() {
                 rm -rf "$TMP/$var"
             fi
         elif [[ $line == *value:* ]]; then
+            [ -f "$TMP/$var" ] || continue
             if [[ $line == *value:\ none* ]]; then
                 printf "\n" >> "$TMP/$var"
                 continue
             else
                 echo "$line" | cut -d':' -f2 | xargs >> "$TMP/$var"
             fi
+        elif [[ $line == *description:* ]]; then
+           continue
         else
             echo "Unknown error, $raw_line malformed"
         fi
@@ -85,15 +90,26 @@ get_deps() {
 
 check_deps() {
     for i in "${dep[@]}"; do
+        if [[ "$i" == */* ]]; then
+            continue
+        fi
         local dep_match=0
-        for idx in "$TMP"/*; do
-            [ -e "$idx" ] || continue
-            var_name=$(basename "$idx")
-            if [ "$i" = "$var_name" ]; then
+        if [[ "$i" == !* ]]; then
+            local neg="${i#!}"
+            if [ ! -f "$TMP/$neg" ]; then
                 dep_match=1
-                break
             fi
-        done
+        else
+            local base="${i%%.*}"
+            for idx in "$TMP"/*; do
+                [ -e "$idx" ] || continue
+                var_name=$(basename "$idx")
+                if [ "$i" = "$var_name" ] || [ "$base" = "$var_name" ]; then
+                    dep_match=1
+                    break
+                fi
+            done
+        fi
 
         if [ "$dep_match" -eq 1 ]; then
             continue
